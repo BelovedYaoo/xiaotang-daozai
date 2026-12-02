@@ -790,30 +790,6 @@ fn market_disk_images_reuse_verified_png_and_retry_invalid_cache() -> Result<()>
 
 #[cfg(test)]
 #[test]
-fn market_disk_images_reuse_verified_png_and_retry_invalid_cache() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!(
-        "daozai-market-image-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos(),
-    ));
-    fs::create_dir(&dir)?;
-    let path = dir.canonicalize()?.join("cover.cache");
-    let png = CoverPng::decode(include_bytes!("examples/canvas-demo/cover.png").to_vec())?;
-    let image = OfficialImage { png: png.clone(), is_material: true };
-    assert!(cached_official_image(Some(&path), || Some(image.clone())).is_some());
-    let reused = cached_official_image(Some(&path), || panic!("valid cover should use disk cache")).unwrap();
-    assert_eq!(reused.png.bytes(), png.bytes());
-    assert!(reused.is_material);
-    fs::write(&path, b"invalid")?;
-    let fallback = cached_official_image(Some(&path), || Some(image)).unwrap();
-    assert_eq!(fallback.png.bytes(), png.bytes());
-    fs::remove_file(&path)?;
-    fs::remove_dir(&dir)?;
-    Ok(())
-}
-
-#[cfg(test)]
-#[test]
 fn legacy_preview_update_checks_current_revocations_and_saves_stable_origin() -> Result<()> {
     const ID: &str = "example.payday";
     let dir = std::env::temp_dir().join(format!("daozai-migrate-pending-{}", std::process::id()));
