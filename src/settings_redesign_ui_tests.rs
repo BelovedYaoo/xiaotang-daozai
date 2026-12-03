@@ -1,5 +1,70 @@
 use super::*;
 
+#[cfg(windows)]
+#[test]
+fn settings_hidden_icons_stays_available_when_the_island_passes_through_clicks() {
+    use crate::wechat::HiddenIconsError;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static OPENS: AtomicUsize = AtomicUsize::new(0);
+    fn open() -> Result<(), HiddenIconsError> {
+        OPENS.fetch_add(1, Ordering::SeqCst);
+        Err(HiddenIconsError::ButtonUnavailable)
+    }
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.minimal = true;
+    for _ in 0..90 { side_frame_with(&mut h, None); }
+    assert!(side_frame_with(&mut h, None).click_through);
+
+    h.app.open_settings();
+    h.ctx.set_embed_viewports(false);
+    h.ctx.data_mut(|data| data.insert_temp(egui::Id::new("windows-hidden-icons-test-action"),
+        open as fn() -> Result<(), HiddenIconsError>));
+    let output = std::sync::Arc::new(Mutex::new(None));
+    let input = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let captured = output.clone();
+    let next_input = input.clone();
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+        let id = viewport.ids.this;
+        let raw = egui::RawInput {
+            viewport_id: id,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 450.0))),
+            viewports: std::iter::once((id, egui::ViewportInfo::default())).collect(),
+            events: std::mem::take(&mut *next_input.lock().unwrap()),
+            ..Default::default()
+        };
+        *captured.lock().unwrap() = Some(ctx.run(raw, |ctx| (viewport.viewport_ui_cb)(ctx)));
+    });
+    let frame = |h: &mut H| {
+        let _ = h.ctx.run(Default::default(), |ctx| h.app.settings_ui(ctx, false));
+        output.lock().unwrap().take().unwrap()
+    };
+    let _ = frame(&mut h);
+    let first = frame(&mut h);
+    let label = crate::tr!("打开 Windows 隐藏图标", "Open Windows hidden icons");
+    let pos = first.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(t) if t.galley.text() == label
+            && shape.clip_rect.contains_rect(t.visual_bounding_rect()) => Some(t.visual_bounding_rect().center()),
+        _ => None,
+    }).expect("设置首页应显示隐藏图标按钮");
+    for pressed in [true, false] {
+        *input.lock().unwrap() = vec![egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
+        let _ = frame(&mut h);
+    }
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let hint = crate::tr!("找不到隐藏图标按钮。可能没有隐藏图标，或 Windows 已关闭此菜单。", "The hidden icons button could not be found. There may be no hidden icons, or Windows may have disabled the menu.");
+    loop {
+        let result = frame(&mut h);
+        if result.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == hint)) { break; }
+        assert!(std::time::Instant::now() < until, "设置窗口应显示原生入口返回的提示");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(OPENS.load(Ordering::SeqCst), 1);
+    assert!(h.app.settings.minimal);
+}
+
 #[test]
 fn interface_language_switches_and_survives_restart() {
     use crate::locale::Language;
