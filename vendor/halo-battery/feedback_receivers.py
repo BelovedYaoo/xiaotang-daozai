@@ -376,11 +376,18 @@ class XiaomiMouse4ProProvider(_VerifiedReceiverProvider):
 
 
 def _decode_xiaomi_gaming_mouse_2(reply):
-    if (len(reply) != 64 or reply[0] != 5 or reply[2] not in (0, 1, 60)
-            or reply[3] != 0x16 or not 1 <= reply[6] <= 100):
+    if len(reply) != 64 or reply[0] != 5:
         return None
-    charging = {1: False, 2: True}.get(reply[5])
-    return reply[6], charging
+    if tuple(reply[1:4]) == (1, 0x16, 3):
+        level_index = 5
+    elif reply[2] in (0, 1, 60) and reply[3] == 0x16:
+        level_index = 6
+    else:
+        return None
+    level = reply[level_index]
+    if not 1 <= level <= 100:
+        return None
+    return level, {1: False, 2: True}.get(reply[level_index - 1])
 
 
 class XiaomiGamingMouse2Provider(_VerifiedReceiverProvider):
@@ -776,7 +783,7 @@ class Mchose1015KeyboardProvider(_VerifiedReceiverProvider):
     # https://github.com/BochengYao/MCHOSE-Keyboard-Battery/blob/main/docs/compatibility.md
     name = "mchose_1015_keyboard"
     kind = "keyboard"
-    receiver = target = (0x3837, 0x1015)
+    receiver = (0x3837, 0x1015)
     usage = (0xFF80, 1)
     report_lengths = (64, 64, None)
     report_proof = "mchose_1015_keyboard_report_verified"
