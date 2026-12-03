@@ -11434,6 +11434,16 @@ fn quota_acceptance_relay_key_only_response_shows_balance_unavailable(){
 }
 
 #[test]
+fn compatible_billing_card_shows_the_reported_remaining_percentage(){
+    use crate::quota::{Account,Provider,relay};
+    let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
+    let data=relay::parse_one_api(&serde_json::json!({"object":"billing_subscription","hard_limit_usd":100}),&serde_json::json!({"object":"list","total_usage":7900})).unwrap();
+    h.app.quota.config.accounts=vec![Account{id:"计费".into(),provider:Provider::OneApi,alias:"兼容站点".into(),source:"fixture".into(),slot:None,enabled:true,pinned:true}];
+    h.app.quota.config.selected="计费".into();h.app.quota.rows.insert("计费".into(),Ok(data));h.app.show_page(6);h.hover(H::local(230.0,65.0),1.0);
+    assert!(h.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="21%")));
+}
+
+#[test]
 fn quota_acceptance_new_api_user_balance_is_visible(){
     use crate::quota::{Provider,Account,relay};
     let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();

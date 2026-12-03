@@ -81,6 +81,8 @@ pub(crate) enum ClickTarget {
 pub(crate) struct Interaction<'a> {
     plugin: &'a str,
     revision: u64,
+    form_revision: u64,
+    editable: bool,
     form: &'a mut BTreeMap<String, String>,
     enabled: bool,
     clicked: Option<ClickTarget>,
@@ -91,12 +93,16 @@ impl<'a> Interaction<'a> {
     pub(crate) fn new(
         plugin: &'a str,
         revision: u64,
+        form_revision: u64,
         form: &'a mut BTreeMap<String, String>,
         enabled: bool,
+        editable: bool,
     ) -> Self {
         Self {
             plugin,
             revision,
+            form_revision,
+            editable,
             form,
             enabled,
             clicked: None,
@@ -246,7 +252,7 @@ impl<'a> Interaction<'a> {
     }
 
     fn field(&mut self, c: &Card, field: &StatusField, rect: egui::Rect, anchor: Option<&CanvasField>) -> FieldEntry {
-        let id = egui::Id::new(("plugin-field", self.plugin, self.revision, &field.key, c.live));
+        let id = egui::Id::new(("plugin-field", self.plugin, self.form_revision, &field.key, c.live));
         let mut ui = egui::Ui::new(
             c.ui.ctx().clone(),
             id,
@@ -261,15 +267,15 @@ impl<'a> Interaction<'a> {
             self.response.form_scroll_areas.push(clip);
         }
         ui.multiply_opacity(c.painter.opacity());
-        let value = self.form.entry(field.key.clone()).or_default();
+        let mut value = self.form.get(&field.key).or(field.value.as_ref()).cloned().unwrap_or_default();
         let input_id = id.with("value");
         let submitted = field.multiline && c.live && self.enabled
             && ui.memory(|memory| memory.has_focus(input_id))
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::CTRL, egui::Key::Enter));
         let mut input = if field.multiline {
-            egui::TextEdit::multiline(value)
+            egui::TextEdit::multiline(&mut value)
         } else {
-            egui::TextEdit::singleline(value).vertical_align(egui::Align::Center)
+            egui::TextEdit::singleline(&mut value).vertical_align(egui::Align::Center)
         }
             .id(input_id)
             .font(c.font(size::BODY, W::Regular))
@@ -277,7 +283,7 @@ impl<'a> Interaction<'a> {
             .desired_width(rect.width())
             .desired_rows(1)
             .char_limit(field.max)
-            .interactive(c.live && self.enabled);
+            .interactive(c.live && self.editable);
         if let Some(anchor) = anchor {
             input = input.frame(false).margin(egui::Margin::symmetric((6.0 * c.s).round() as i8, 0));
             if let Some(hint) = &anchor.placeholder {
@@ -293,12 +299,13 @@ impl<'a> Interaction<'a> {
         }.on_hover_text(&field.label);
         if response.changed() {
             value.retain(|ch| field.accepts_char(ch));
+            self.form.insert(field.key.clone(), value);
             if field.multiline {
                 ui.ctx().request_repaint();
             }
         }
         self.response.gained_focus |= response.gained_focus();
-        self.response.focused |= c.live && self.enabled && response.has_focus();
+        self.response.focused |= c.live && self.editable && response.has_focus();
         FieldEntry { response, submitted }
     }
 }

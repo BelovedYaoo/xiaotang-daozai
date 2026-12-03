@@ -1275,10 +1275,11 @@ impl Package {
                 return Err(fail("额度来源需要返回格式有效的 quota 或 null"));
             }
         }
-        if output.notice.as_ref().is_some_and(|notice| {
-            !self.manifest.has_capability("notice") || !notice.valid()
-        }) {
-            return Err(fail("插件提醒需要 notice 能力以及格式有效的 id、title 和 body"));
+        if let Some(notice) = &mut output.notice {
+            if !self.manifest.has_capability("notice") {
+                return Err(fail("插件提醒需要声明 notice 能力"));
+            }
+            notice.validate(logs)?;
         }
         if output.pinned.as_ref().is_some_and(|pinned| !has(Surface::IslandPinned) || !pinned.valid()) {
             return Err(fail("常驻位需要声明 island.pinned 并返回符合格式的 pinned"));
@@ -1368,12 +1369,15 @@ struct Job {
     reading_source: bool,
     is_action: bool,
     is_refresh: bool,
+    background_refresh: bool,
     pinned_entry: Option<PinnedEntry>,
     settings_refresh: bool,
     keyboard_event: Option<String>,
     #[cfg(windows)]
     fetch: std::sync::mpsc::Receiver<source_https::FetchState>,
-    result: std::thread::JoinHandle<std::result::Result<Rendered, String>>,
+    #[cfg(test)]
+    worker: std::thread::JoinHandle<()>,
+    result: std::sync::mpsc::Receiver<std::result::Result<Rendered, String>>,
 }
 #[cfg(windows)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2174,10 +2178,13 @@ impl LocalPlugins {
         let finished: Vec<_> = self
             .jobs
             .iter()
-            .filter(|(_, j)| j.result.is_finished())
-            .map(|(id, _)| id.clone())
+            .filter_map(|(id, job)| match job.result.try_recv() {
+                Ok(result) => Some((id.clone(), result)),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some((id.clone(), Err("插件线程退出".into()))),
+            })
             .collect();
-        for id in finished {
+        for (id, result) in finished {
             let job = self.jobs.remove(&id).unwrap();
             if job.cancelled.load(Ordering::Acquire) {
                 continue;
@@ -2199,7 +2206,7 @@ impl LocalPlugins {
                 entry.as_ref().is_ok_and(|(_, status)| status.fresh_at(chrono::Utc::now().timestamp())
                     && status.state != crate::plugin_status::StatusState::Offline)
             });
-            let result = job.result.join().unwrap_or_else(|_| Err("插件线程退出".into()));
+            self.interactions.action_changed |= job.is_action;
             let stale_view = job.pinned_entry.as_ref() != self.interactions.entry_for(&id);
             if stale_view && job.is_refresh {
                 continue;
@@ -2252,7 +2259,7 @@ impl LocalPlugins {
                     let _ = notice;
                     // 切页前受理的动作和事件照常生效，页面由新入口的刷新绘制。
                     if stale_view { continue; }
-                    self.interactions.forms.remove(&id);
+                    self.interactions.update_form(&id, status.as_ref(), job.background_refresh);
                     self.errors.remove(&id);
                     let Some(manifest) = self
                         .records
@@ -2321,7 +2328,7 @@ impl LocalPlugins {
                 Ok(None) if preserve_status => {}
                 Ok(None) => {
                     self.errors.remove(&id);
-                    self.interactions.forms.remove(&id);
+                    if !job.background_refresh { self.interactions.forms.remove(&id); }
                     self.pinned.set_output(&id, None);
                     self.status.insert(id, Err(StatusHealth::Offline));
                 }
@@ -2341,7 +2348,7 @@ impl LocalPlugins {
                     self.markers.remove(&id);
                     self.quota.remove(&id);
                     self.status.remove(&id);
-                    self.interactions.forms.remove(&id);
+                    if !job.background_refresh { self.interactions.forms.remove(&id); }
                     self.pinned.set_output(&id, None);
                     self.errors.insert(id, e);
                 }
@@ -2394,6 +2401,7 @@ impl LocalPlugins {
             let settings_refresh = self.source_settings_pending.remove(&id);
             #[cfg(not(windows))]
             let settings_refresh = false;
+            let background_refresh = !settings_refresh && !self.interactions.has_call(&id);
             let call = if settings_refresh { Call::Refresh } else { self.interactions.pop_call(&id) };
             let pinned_entry = call.pinned_entry(self.interactions.entry_for(&id)).cloned();
             let worker_entry = pinned_entry.clone();
@@ -2435,7 +2443,7 @@ impl LocalPlugins {
             let input_state = r.package.as_ref().filter(|pkg| pkg.manifest.has_capability("input.state"))
                 .and(self.input_state.as_ref()).cloned();
             let plugin_id = id.clone();
-            let result = std::thread::Builder::new().name("daozai-plugin-read".into()).spawn(move || {
+            let run = move || {
                 let source = match (cached_source, r.source_grant()) {
                     (Some(source), _) => source,
                     #[cfg(windows)]
@@ -2509,19 +2517,28 @@ impl LocalPlugins {
                     None
                 };
                 Ok(Rendered::Output(output, staged))
+            };
+            let (completed, result) = std::sync::mpsc::channel();
+            let repaint = self.interactions.action_repaint.clone().filter(|_| is_action);
+            let worker = std::thread::Builder::new().name("daozai-plugin-read".into()).spawn(move || {
+                let _ = completed.send(run());
+                if let Some(ctx) = repaint { ctx.request_repaint(); }
             });
-            match result {
-                Ok(result) => {
+            match worker {
+                Ok(_worker) => {
                     self.jobs.insert(id, Job {
                         cancelled,
                         reading_source,
                         is_action,
                         is_refresh,
+                        background_refresh,
                         pinned_entry,
                         settings_refresh,
                         keyboard_event,
                         #[cfg(windows)]
                         fetch: fetch_report,
+                        #[cfg(test)]
+                        worker: _worker,
                         result,
                     });
                 }

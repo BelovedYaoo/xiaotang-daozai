@@ -1077,14 +1077,14 @@ impl eframe::App for Shell {
                 if !capture_transition {
                     self.layered_capture_bounds = egui::Rect::NOTHING;
                 }
-                let interactive=other_input || capture_transition || startup_capture.is_some();
+                let interactive=other_input || capture_transition || startup_capture.is_some() || out.plugin_action_changed;
                 if result != Some(false) || interactive {
                     // 输入结束后，短暂的切换过渡仍需逐帧交付。
                     let now=Instant::now();
                     // 循环画布的下一次采样交给事件循环，等待期间仍可立即响应输入。
                     let wait=if capture_transition {
                         transition_readback_wait(self.readback_at,now,self.interaction_interval,visual_interval,
-                            other_input || retry_full || startup_capture.is_some() || !interactive_transition)
+                            other_input || retry_full || startup_capture.is_some() || !interactive_transition || out.plugin_action_changed)
                     } else {daozai::layered::readback_delay(self.readback_at,now,interactive,out.repaint_after)};
                     match wait {
                         None=>{

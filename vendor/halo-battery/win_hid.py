@@ -140,8 +140,8 @@ class WindowsHid:
                     and (caps.InputReportByteLength, caps.OutputReportByteLength) == (64, 64)
                     and _report_pair_verified(dll, preparsed, 0x4B, 64)
                 )
-                vt9_air_report_verified = (
-                    (attributes.vendor, attributes.product) == (0x24AE, 0x1200)
+                rapoo_ba_report_verified = (
+                    attributes.vendor == 0x24AE and attributes.product in (0x1200, 0x1871)
                     and (interface, caps.UsagePage, caps.Usage) == (1, 0xFF00, 0x000E)
                     and (caps.InputReportByteLength, caps.OutputReportByteLength) == (32, 32)
                     and _report_pair_verified(dll, preparsed, 0xBA, 32)
@@ -155,6 +155,10 @@ class WindowsHid:
                 vid_pid = attributes.vendor, attributes.product
                 usage = caps.UsagePage, caps.Usage
                 io_lengths = caps.InputReportByteLength, caps.OutputReportByteLength
+                em905_report_verified = vid_pid == (0x25A7, 0xFA93) and (
+                    usage == (0xFF02, 2) and caps.FeatureReportByteLength == 17 and _report_verified(dll, preparsed, 2, 8, 17)
+                    or usage == (0xFF01, 0) and caps.InputReportByteLength == 17 and _report_verified(dll, preparsed, 0, 9, 17)
+                )
                 nuphy_wh80_verified = (
                     vid_pid == (0x19F5, 0x8F01) and interface == 1 and usage == (0x0001, 0x0000)
                     and io_lengths == (65, 65) and _report_pair_verified(dll, preparsed, 0, 65)
@@ -316,7 +320,9 @@ class WindowsHid:
                 "vgn_turbo_plus_kc2_verified": vgn_turbo_plus_kc2_verified,
                 "vgn_f2_turbo_plus_verified": vgn_f2_turbo_plus_verified,
                 "gm01_report_verified": gm01_report_verified,
-                "vt9_air_report_verified": vt9_air_report_verified,
+                "vt9_air_report_verified": rapoo_ba_report_verified and attributes.product == 0x1200,
+                "rapoo_ba_report_verified": rapoo_ba_report_verified,
+                "em905_report_verified": em905_report_verified,
                 "atk_nano_report_verified": atk_nano_report_verified,
                 "ipi_qi_pro_report_verified": ipi_qi_pro_report_verified,
                 "dragonfly_3_se_report_verified": dragonfly_3_se_report_verified,

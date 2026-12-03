@@ -875,11 +875,11 @@ fn deadline_work_never_blocks_frames_or_starts_twice() -> Result<()> {
     host.enable(id, true)?;
     let start = Instant::now();
     host.tick(true, true, "2026-11-19");
-    let worker = host.jobs[id].result.thread().id();
+    let worker = host.jobs[id].worker.thread().id();
     assert_ne!(worker, std::thread::current().id());
     for _ in 0..10 {
         host.tick(true, true, "2026-11-19");
-        assert_eq!(host.jobs[id].result.thread().id(), worker);
+        assert_eq!(host.jobs[id].worker.thread().id(), worker);
     }
     assert!(
         start.elapsed() < Duration::from_millis(25),

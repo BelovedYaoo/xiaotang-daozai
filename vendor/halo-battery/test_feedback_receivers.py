@@ -205,6 +205,13 @@ class FeedbackReceiversTests(unittest.TestCase):
             echo = FakeDevice((64, 64, 64), [report("05 01 16", 64)])
             self.assertEqual(self.poll(provider, echo, row(provider)), [])
 
+    def test_xiaomi_m002_compact_firmware_report(self):
+        decode = readers._decode_xiaomi_gaming_mouse_2
+        self.assertEqual(decode(report("05 01 16 03 01 2E 1C", 64)), (46, False))
+        self.assertEqual(decode(report("05 01 16 03 02 2F 1C", 64)), (47, True))
+        for invalid in ("05 51 16 01 00", "05 01 16 00 00 2E", "05 01 16 03 01 FF"):
+            self.assertIsNone(decode(report(invalid, 64)))
+
     def test_ak820_max_plus_passively_keeps_last_real_sample(self):
         records = ({"path": b"passive", "ajazz_ak820_max_plus_report_verified": True},)
         device = FakeDevice((9, 0, 0), pending=[
@@ -235,6 +242,23 @@ class FeedbackReceiversTests(unittest.TestCase):
         wrong = FakeDevice((64, 64, 0), [reply])
         self.assertEqual(self.poll(provider, wrong, row(provider, product_string="MCHOSE G87 V2 2.4G")), [])
         self.assertEqual(wrong.writes, [])
+
+    def test_g87_v3_runs_through_the_scoped_worker(self):
+        provider = readers.Mchose1015KeyboardProvider
+        receiver = Receiver(*provider.receiver, r"USB\VID_3837&PID_1015\G87")
+        frame = bytes.fromhex("4D 01 01 14 00 09 00 00 37 38 23 20 00 00 00 00 00 00 01 00 55") + bytes(7)
+        reply = (frame + bytes((readers.mchose._mc_xor(frame[2:]),))).ljust(64, bytes(1))
+        device = FakeDevice((64, 64, 0), [reply])
+        windows = SimpleNamespace(paths_by_receiver=lambda items: {receiver.identity: (receiver.identity,)},
+                                  parent_for=lambda path: path,
+                                  metadata=lambda path, root: row(provider, path.encode(), product_string="MCHOSE G87 V3 2.4G"))
+        gate = Gateway(SimpleNamespace(invoke=lambda action, _: action(), device=lambda: device), windows)
+        hid = ModuleType("hid")
+        gate.install(hid)
+        gate.update([receiver])
+        with patch.object(readers, "hid", hid):
+            status, = ScopedProvider(provider, gate).poll()
+        self.assertEqual((status.name, status.level), ("迈从 G87 V3", 85))
 
     def test_wh80_uses_active_profile_and_keeps_charging_unknown(self):
         reader = readers.NuphyWh80Provider

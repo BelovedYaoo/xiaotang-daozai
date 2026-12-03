@@ -512,6 +512,7 @@ pub struct FrameOut {
     pub water_view_transition: bool,
     /// 展开、收起、翻页或内容滚动仍有画面需要逐帧交付。
     pub interactive_transition: bool,
+    pub plugin_action_changed: bool,
     pub repaint_after: std::time::Duration,
     pub cmds: Vec<Cmd>,
 }
@@ -3348,6 +3349,10 @@ impl App {
             water_view_transition,
             // 常驻动画按环境帧交付，结束时交付一次完整的最终画面。
             interactive_transition:interactive_transition || canvas_animating || pinned_animation_ended,
+            #[cfg(feature="sdk-js")]
+            plugin_action_changed:self.plugins.take_action_update(),
+            #[cfg(not(feature="sdk-js"))]
+            plugin_action_changed:false,
             repaint_after,
             cmds,
         }
