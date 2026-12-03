@@ -156,12 +156,23 @@ pub(super) struct ScriptNotice {
 }
 
 impl ScriptNotice {
-    pub(super) fn valid(&self) -> bool {
-        valid_text(&self.id, 128)
-            && valid_text(&self.title, 40)
-            && self.body.as_deref().is_none_or(|body| {
-                body.chars().count() <= 120 && body.chars().all(|ch| ch == '\n' || !ch.is_control())
-            })
+    pub(super) fn validate(&mut self, logs: &mut Vec<String>) -> Result<()> {
+        if !valid_text(&self.id, 128) {
+            return Err(fail("notice.id 需要 1 至 128 个字符，不能只含空白或包含控制字符"));
+        }
+        if !valid_text(&self.title, 40) {
+            return Err(fail("notice.title 需要 1 至 40 个字符，不能只含空白或包含控制字符"));
+        }
+        if let Some(body) = &mut self.body {
+            if body.chars().any(|ch| ch != '\n' && ch.is_control()) {
+                return Err(fail("notice.body 只允许换行和普通文本"));
+            }
+            if let Some((end, _)) = body.char_indices().nth(120) {
+                logs.push(format!("notice.body 共 {} 字，已截取前 120 字", body.chars().count()));
+                body.truncate(end);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -216,12 +227,19 @@ struct BrowserLinkRequest {
     created: std::time::Instant,
 }
 
+pub(super) struct FormDraft {
+    revision: u64,
+    values: Values,
+}
+
 #[derive(Default)]
 pub(super) struct InteractionState {
     browser_link: Option<BrowserLinkRequest>,
     prompt: Option<PluginPrompt>,
     pub(super) revision: u64,
-    pub(super) forms: BTreeMap<String, Values>,
+    pub(super) forms: BTreeMap<String, FormDraft>,
+    pub(super) action_repaint: Option<egui::Context>,
+    pub(super) action_changed: bool,
     pub(super) notices: BTreeMap<String, ScriptNotice>,
     calls: BTreeMap<String, VecDeque<Call>>,
     pinned_entry: Option<(String, PinnedEntry)>,
@@ -233,6 +251,16 @@ pub(super) struct InteractionState {
 impl InteractionState {
     pub(super) fn entry_for(&self, id: &str) -> Option<&PinnedEntry> {
         self.pinned_entry.as_ref().filter(|(owner, _)| owner == id).map(|(_, entry)| entry)
+    }
+
+    pub(super) fn update_form(&mut self, id: &str, status: Option<&PluginStatus>, background: bool) {
+        if let Some(status) = status.filter(|status| background && !status.fields.is_empty()) {
+            if let Some(draft) = self.forms.get_mut(id) {
+                draft.values.retain(|key, value| status.fields.iter().any(|field| field.key == *key && field.accepts(value)));
+            }
+        } else {
+            self.forms.remove(id);
+        }
     }
 
     fn refresh_view(&mut self, id: &str) {
@@ -464,6 +492,10 @@ impl LocalPlugins {
         result
     }
 
+    pub(crate) fn take_action_update(&mut self) -> bool {
+        std::mem::take(&mut self.interactions.action_changed)
+    }
+
     pub(crate) fn take_pinned_action_result(&mut self) -> Option<bool> {
         self.interactions.pinned_action_results.pop_front()
     }
@@ -577,7 +609,7 @@ impl LocalPlugins {
             .filter(|(status, _)| status.fields.iter().any(|field| field.multiline))
             .map(|(status, form)| {
                 let mut status = status.clone();
-                apply_multiline_draft(&mut status, form);
+                apply_multiline_draft(&mut status, &form.values);
                 status
             });
         let status = draft.as_ref().or(status);
@@ -622,6 +654,8 @@ impl LocalPlugins {
         let logs = &self.devtools.logs;
         let revision = self.status.get(id).and_then(|state| state.as_ref().ok()).map_or(0, |state| state.0);
         let enabled = self.action_available(id);
+        let editable = enabled || (self.jobs.get(id).is_some_and(|job| job.background_refresh)
+            && !self.interactions.has_call(id) && !self.source_settings_refreshing(id));
         let pet_sheets = self.appearance_pet();
         let mut live = LiveResult::default();
         let mut paint_canvas = |card: &Card<'_>, canvas: &Arc<Canvas>, area, theme| {
@@ -654,19 +688,10 @@ impl LocalPlugins {
         }) {
             let mut status = controls.clone();
             let layout = layout.cloned();
-            let form = self
-                .interactions
-                .forms
-                .entry(id.to_owned())
-                .or_insert_with(|| {
-                    status
-                        .fields
-                        .iter()
-                        .map(|field| (field.key.clone(), field.value.clone().unwrap_or_default()))
-                        .collect()
-                });
-            apply_multiline_draft(&mut status, form);
-            let mut interaction = Interaction::new(id, revision, form, enabled);
+            let draft = self.interactions.forms.entry(id.to_owned())
+                .or_insert_with(|| FormDraft { revision, values: Values::new() });
+            apply_multiline_draft(&mut status, &draft.values);
+            let mut interaction = Interaction::new(id, revision, draft.revision, &mut draft.values, enabled, editable);
             plugin_status_ui::draw_interactive_status_page(
                 c, id, &status, layout.as_ref(), backdrop, hide_sensitive, &mut interaction,
                 Some(&mut paint_canvas),
@@ -724,6 +749,7 @@ impl LocalPlugins {
         let entry = self.interactions.entry_for(&prompt.plugin_id).cloned();
         self.interactions.calls.entry(prompt.plugin_id).or_default()
             .push_back(Call::Interaction { id: prompt.action, form: prompt.form, outcome, entry });
+        if let Some(ctx) = &self.interactions.action_repaint { ctx.request_repaint(); }
     }
 
     fn draw_plugin_prompt(&mut self, card: &Card, id: &str, block_actions: bool) {
@@ -910,7 +936,7 @@ impl LocalPlugins {
             return false;
         };
         let action = action.to_owned();
-        let values = self.interactions.forms.get(id);
+        let values = self.interactions.forms.get(id).map(|draft| &draft.values);
         let form = status
             .fields
             .iter()
@@ -923,6 +949,7 @@ impl LocalPlugins {
                 (field.key.clone(), value)
             })
             .collect();
+        self.interactions.action_repaint = Some(ctx.clone());
         if let Some(card) = card {
             self.interactions.prompt = Some(PluginPrompt { plugin_id: id.to_owned(), revision,
                 action, form, card, opened_at_ui_time: ctx.input(|input| input.time), created: std::time::Instant::now() });
@@ -930,6 +957,7 @@ impl LocalPlugins {
         } else {
             let entry = self.interactions.entry_for(id).cloned();
             self.interactions.calls.entry(id.to_owned()).or_default().push_back(Call::Action { id: action, form, entry });
+            ctx.request_repaint();
         }
         true
     }

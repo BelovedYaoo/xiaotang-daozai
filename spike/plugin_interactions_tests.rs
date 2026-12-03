@@ -80,7 +80,7 @@ fn shown(host: &LocalPlugins) -> &str {
 fn queue_note(host: &mut LocalPlugins, current: u64, note: &str) -> bool {
     host.interactions
         .forms
-        .insert(ID.into(), Values::from([("note".into(), note.into())]));
+        .insert(ID.into(), FormDraft { revision: current, values: Values::from([("note".into(), note.into())]) });
     host.submit_action(
         &egui::Context::default(),
         ID,
@@ -215,6 +215,58 @@ fn canvas_action_dispatch_discards_the_previous_revision() -> Result<()> {
 }
 
 #[test]
+fn timer_refresh_keeps_the_edited_field_and_accepts_other_new_defaults() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh({storage}) {
+    const count = (storage?.count ?? 0) + 1;
+    return {storage:{count},status:{state:"idle",label:"便签",
+        fields:[{key:"note",label:"正文",max:80,multiline:true,value:"初稿"},
+                {key:"tag",label:"标签",max:12,value:String(count)}],
+        actions:[{id:"save",label:"保存"}]}};
+}
+function action({action}) {
+    return {storage:action.form,status:{state:"idle",label:"已保存"}};
+}"#)?;
+    let mut host = fixture.host()?;
+    let old = revision(&host);
+    let text = "初稿 后续\n第二行";
+    host.interactions.forms.insert(ID.to_owned(), FormDraft { revision: old, values: Values::from([("note".into(), text.into())]) });
+    host.next.remove(ID);
+    settle(&mut host);
+    assert_ne!(revision(&host), old);
+    assert_eq!(host.interactions.forms[ID].revision, old);
+    assert!(!host.take_action_update());
+    assert!(!host.submit_action(&egui::Context::default(), ID, old, ClickTarget::Button(0)));
+    assert!(host.submit_action(&egui::Context::default(), ID, revision(&host), ClickTarget::Button(0)));
+    settle(&mut host);
+    assert_eq!(host.records[ID].storage["note"], text);
+    assert_eq!(host.records[ID].storage["tag"], "2");
+    assert!(host.take_action_update());
+    assert!(!host.take_action_update());
+    assert!(!host.interactions.forms.contains_key(ID));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn long_notice_body_preserves_status_storage_and_unicode() -> Result<()> {
+    let fixture = Fixture::new()?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh() {
+    return {storage:{seen:true},status:{state:"idle",label:"已更新"},
+        notice:{id:"one",title:"通知",body:"岛".repeat(119)+"🌙尾"}};
+}"#)?;
+    let host = fixture.host()?;
+    assert_eq!(shown(&host), "已更新");
+    assert_eq!(host.records[ID].storage["seen"], true);
+    let body = host.interactions.notices[ID].body.as_deref().unwrap();
+    assert_eq!(body.chars().count(), 120);
+    assert!(body.ends_with('🌙'));
+    Ok(())
+}
+
+#[test]
 fn failed_action_keeps_status_storage_and_draft_for_retry() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut manifest: Value = serde_json::from_str(MANIFEST)?;
@@ -243,7 +295,7 @@ function action({action}) {
     assert_eq!(revision(&host), current);
     assert_eq!(shown(&host), "上次有效");
     assert!(host.pinned.output.contains_key(ID));
-    assert_eq!(host.interactions.forms[ID]["note"], "保留草稿");
+    assert_eq!(host.interactions.forms[ID].values["note"], "保留草稿");
     assert_eq!(host.records[ID].storage["note"], "上次有效");
     assert_eq!(fs::read(host.path(ID))?, disk_before);
 
