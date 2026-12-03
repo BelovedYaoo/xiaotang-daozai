@@ -295,6 +295,7 @@ impl Shell {
         media_enabled.store(app.settings.visible_pages[0],std::sync::atomic::Ordering::Relaxed);
         #[cfg(windows)]
         let tray = if profiling_island(){None}else{app.start_tray(daozai::tray::State {
+            mouse_passthrough: app.mouse_passthrough(),
             pet: app.settings.pet,
             minimal: app.settings.minimal,
         })};
@@ -460,11 +461,16 @@ impl Shell {
                     self.app.set_minimal(!self.app.settings.minimal);
                     self.app.say(if self.app.settings.minimal { daozai::tr!("极简刘海已打开", "Minimal notch enabled") } else { daozai::tr!("极简刘海已关闭", "Minimal notch disabled") });
                 }
+                Event::ToggleMousePassthrough => self.app.toggle_mouse_passthrough(),
                 Event::SetAutostart(on) => self.set_autostart(on),
             }
         }
         if let Some(t) = &self.tray {
-            t.sync(tray::State { pet: self.app.settings.pet, minimal: self.app.settings.minimal });
+            t.sync(tray::State {
+                pet: self.app.settings.pet,
+                minimal: self.app.settings.minimal,
+                mouse_passthrough: self.app.mouse_passthrough(),
+            });
         }
     }
 
@@ -527,7 +533,8 @@ impl Shell {
         let desktop_cursor=desktop_cursor();
         let cursor=desktop_cursor.map(|(x,y)|Pos2::new(x as f32/ppp-origin.x,y as f32/ppp-origin.y));
         #[cfg(windows)]
-        let cursor=cursor.filter(|_|!self.native.as_ref().is_some_and(|w|w.holding_through_strip()));
+        let cursor = cursor.filter(|_| !self.app.mouse_passthrough()
+            && !self.native.as_ref().is_some_and(|w| w.holding_through_strip()));
         // 所在屏幕换算到窗口逻辑坐标，供通知详情等浮层避开屏幕边缘。
         #[cfg(windows)]
         let screen=self.placed_bounds.map(|b|{
@@ -563,10 +570,10 @@ impl Shell {
                 #[cfg(not(windows))] {None}
             },
             cancel_position_drag:{
-                #[cfg(windows)] {self.app.dragging_position() && unsafe {
+                #[cfg(windows)] {self.app.dragging_position() && (self.app.mouse_passthrough() || unsafe {
                     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState,VK_ESCAPE};
                     GetAsyncKeyState(VK_ESCAPE.0 as i32)<0
-                }}
+                })}
                 #[cfg(not(windows))] {false}
             },
             idle_seconds: {
@@ -611,6 +618,15 @@ impl eframe::App for Shell {
     #[cfg(windows)]
     fn raw_input_hook(&mut self, ctx:&egui::Context, input:&mut egui::RawInput) {
         if input.viewport_id != egui::ViewportId::ROOT {return;}
+        let was_passthrough = self.app.mouse_passthrough();
+        self.poll_tray();
+        self.app.filter_mouse_passthrough_input(input);
+        if !was_passthrough && self.app.mouse_passthrough() {
+            ctx.input_mut(|state| state.pointer = Default::default());
+            if let Some(native) = &mut self.native {
+                native.release_pointer_input();
+            }
+        }
         input.predicted_dt=self.interaction_interval.as_secs_f32();
         if self.native.is_none() {return;}
         let size=if self.app.settings.dock.is_side() {
@@ -675,8 +691,6 @@ impl eframe::App for Shell {
         self.media_enabled.set_interval(if self.media_fast_until.is_some(){smtc::POLL_FAST}else{self.app.media_poll_interval()});
         // 设置里改了岛体大小：下一帧起主窗口按新倍率栅格化，定位逻辑随像素比变化同步调整画布。
         #[cfg(windows)] eframe::set_root_viewport_scale(self.app.settings.island_scale());
-        #[cfg(windows)]
-        self.poll_tray();
         #[cfg(windows)]
         let foreground_changed=self.native.as_mut().is_some_and(|window|window.take_foreground_change());
         #[cfg(windows)]
@@ -1097,7 +1111,8 @@ impl eframe::App for Shell {
             let r = |r: egui::Rect| (r.left(), r.top(), r.width(), r.height());
             // 保留主窗口的事件循环，避免全屏隐藏后设置窗口无法关闭或重新打开。
             let region=if self.hidden {(0.0,0.0,0.0,0.0)} else {r(out.region)};
-            let hit=if self.hidden || out.click_through && out.notice_hit.is_none() {(0.0,0.0,0.0,0.0)} else {r(out.hit)};
+            let interactive = !self.hidden && !self.app.mouse_passthrough();
+            let hit=if !interactive || out.click_through && out.notice_hit.is_none() {(0.0,0.0,0.0,0.0)} else {r(out.hit)};
             let ppp=ctx.pixels_per_point();
             let glass=if self.hidden {None}else{out.glass.as_deref()};
             #[cfg(all(windows, feature = "sdk-material"))]
@@ -1112,21 +1127,27 @@ impl eframe::App for Shell {
             });
             native.request_crop(tight,out.geometry_transitioning);
             let native_start=Instant::now();
-            let (wait,timings)=native.update(region, hit, if self.hidden{None}else{out.notice_hit.map(r)},if self.hidden{None}else{out.file_drop_zone.map(r)},glass,out.blur,ppp, out.editing && !self.hidden, !self.hidden && out.expanded,if self.hidden {None}else{out.resident_clip.as_deref()});
+            let (wait,timings) = native.update(
+                region, hit,
+                out.notice_hit.filter(|_| interactive).map(r),
+                out.file_drop_zone.filter(|_| interactive).map(r),
+                glass, out.blur, ppp, out.editing && interactive, interactive && out.expanded,
+                out.resident_clip.as_deref().filter(|_| !self.hidden),
+            );
             let repaint_start=Instant::now();
             if let Some(wait)=wait {
                 ctx.request_repaint_after(wait);
             }
-            let pill_hover=(!self.hidden && out.resident_clip.is_some()
+            let pill_hover=(interactive && out.resident_clip.is_some()
                 && self.app.settings.island_shape==daozai::model::IslandShape::Pill).then_some(out.hit);
-            let outside_hover_cursor=env.desktop_cursor.filter(|_| !self.hidden && out.watch_outside_hover);
+            let outside_hover_cursor=env.desktop_cursor.filter(|_| interactive && out.watch_outside_hover);
             let hover_start=Instant::now();
             native.watch_outside_hover(pill_hover,outside_hover_cursor,ppp,self.app.settings.dock);
             let now=Instant::now();
             native_cost=now-native_start;
             window_timings=Some((timings,hover_start-repaint_start,now-hover_start));
             _frame.root_window_offset=native.paint_offset();
-            native.set_page_scroll_area(out.page_scroll_area.filter(|_|!self.hidden && out.expanded),ppp);
+            native.set_page_scroll_area(out.page_scroll_area.filter(|_| interactive && out.expanded),ppp);
             if !self.hidden && self.app.settings.dock==daozai::model::Dock::Top {
                 let on_top=self.app.settings.avoid_top_bar && self.app.settings.top_bar_on_top;
                 if let Some(display)=daozai::display_layout::selected(&self.app.displays,&self.app.settings.display_id)

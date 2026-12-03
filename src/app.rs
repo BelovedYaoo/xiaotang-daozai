@@ -997,6 +997,7 @@ pub struct App {
     pub(crate) music_artwork: Option<(std::sync::Arc<egui::ColorImage>,egui::TextureHandle)>,
 
     forced_open_until:f64,
+    mouse_passthrough: bool,
     pub settings_open:bool,
     settings_window:std::sync::Arc<std::sync::Mutex<crate::settings_window::State>>,
     pub displays:Vec<crate::display_layout::Display>,
@@ -1258,6 +1259,7 @@ impl App {
             music_artwork: None,
             #[cfg(feature="sdk-js")]
             settings_plugin:None,
+            mouse_passthrough: false,
             forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
@@ -1895,6 +1897,7 @@ impl App {
     }
 
     fn expand_page(&mut self) {
+        if self.mouse_passthrough { return; }
         self.open=true;
         self.w.tune(OPEN_W.0,OPEN_W.1);self.h.tune(OPEN_H.0,OPEN_H.1);
         self.w.target=PW;self.h.target=self.expanded_height();
@@ -1914,6 +1917,28 @@ impl App {
             layout.lock().unwrap_or_else(|e|e.into_inner()).close();
             update.apply();
         })
+    }
+
+    pub fn mouse_passthrough(&self) -> bool {
+        self.mouse_passthrough
+    }
+
+    pub fn toggle_mouse_passthrough(&mut self) {
+        self.mouse_passthrough = !self.mouse_passthrough;
+        if self.mouse_passthrough {
+            self.cancel_page_scroll();
+            self.hover_since = None;
+            self.hover_open_area = None;
+            self.forced_open_until = 0.0;
+        }
+    }
+
+    pub fn filter_mouse_passthrough_input(&self, input: &mut egui::RawInput) {
+        if !self.mouse_passthrough || input.viewport_id != egui::ViewportId::ROOT { return; }
+        // 分层显示仍需收到截帧结果，独立设置窗口继续接收输入。
+        input.events.retain(|event| matches!(event, egui::Event::Screenshot { .. } | egui::Event::WindowFocused(_)));
+        input.hovered_files.clear();
+        input.dropped_files.clear();
     }
 
     pub fn open_settings(&mut self){
@@ -2874,6 +2899,7 @@ impl App {
             want || self.open && (self.plugin_keyboard.is_some() || self.plugins.island_prompt_pending())
         };
         let was_open = self.open;
+        let want = want && !self.mouse_passthrough;
         self.morph(want, inside, env.t, dt);
         #[cfg(feature="sdk-js")]
         if !self.open || env.screen_locked || env.fullscreen_hidden {
@@ -4045,7 +4071,7 @@ impl App {
             self.hover_since = None;
             if self.open {
                 let since = *self.leave_since.get_or_insert(t);
-                if t - since >= LEAVE_DELAY {
+                if self.mouse_passthrough || t - since >= LEAVE_DELAY {
                     self.open = false;
                     self.music_volume_open=false;
                     self.leave_since = None;

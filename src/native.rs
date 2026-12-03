@@ -19,7 +19,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreatePolygonRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_OR, WINDING};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState,VK_LBUTTON,VK_RBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -695,6 +695,15 @@ impl Window {
             } else if let Some(hook)=self.page_wheel_hook.take() {
                 PAGE_WHEEL_TARGET.set(None);
                 let _=UnhookWindowsHookEx(hook);
+            }
+        }
+    }
+
+    pub fn release_pointer_input(&mut self) {
+        self.set_page_scroll_area(None, 1.0);
+        unsafe {
+            if GetCapture() == self.hwnd {
+                let _ = ReleaseCapture();
             }
         }
     }
@@ -1907,27 +1916,39 @@ mod tests {
     }
 
     #[test]
-    fn passive_strip_yields_native_hits_and_expanded_panel_takes_them_back(){
+    fn mouse_passthrough_yields_native_hits_and_restores_them_with_or_without_layered_display() {
         let _guard=NATIVE_STATE_LOCK.lock().unwrap_or_else(|e|e.into_inner());
         unsafe {
             let create=||CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE|WS_EX_TOPMOST,windows::core::w!("BUTTON"),windows::core::w!(""),WS_POPUP|WS_VISIBLE,80,80,80,32,None,None,None,None).unwrap();
-            let tab=create();
-            let island=create();
-            let mut native=Window{hwnd:island,capture_exclusion:Default::default(),crop:Crop::default(),layering:Layering::Pending,region:(0,0,0,0),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,blur:false,blur_unavailable:false,opaque_surface:false,outline:ShapeAlpha::default()};
-            let saved=hit().lock().unwrap_or_else(|e|e.into_inner()).clone();
-            let find=|x,y|std::thread::spawn(move||WindowFromPoint(POINT{x,y}).0 as usize).join().unwrap();
-            let region=(0.0,0.0,80.0,32.0);
-            native.update(region,(0.0,0.0,0.0,0.0),None,None,None,false,1.0,false,false,None);
-            let center=find(120,84);
-            let margin=find(130,96);
-            native.update(region,region,None,None,None,false,1.0,false,true,None);
-            let panel=find(120,84);
-            drop(native);
-            let _=DestroyWindow(island);
-            let _=DestroyWindow(tab);
-            *hit().lock().unwrap_or_else(|e|e.into_inner())=saved;
-            assert_eq!((center,margin),(tab.0 as usize,tab.0 as usize),"细条中心和透明留白都应命中下层窗口");
-            assert_eq!(panel,island.0 as usize,"展开后面板应恢复命中");
+            for layered_display in [false, true] {
+                let tab=create();
+                let island=create();
+                let mut native=Window{hwnd:island,capture_exclusion:Default::default(),crop:Crop::default(),layering:Layering::Pending,region:(0,0,0,0),expanded:false,hook:HWINEVENTHOOK::default(),page_wheel_hook:None,browser_state:(None,PollClock::now()),drag_capture:DragCapture::default(),glass:None,backdrop:None,blur:false,blur_unavailable:false,opaque_surface:false,outline:ShapeAlpha::default()};
+                let saved=hit().lock().unwrap_or_else(|e|e.into_inner()).clone();
+                let find=|x,y|std::thread::spawn(move||WindowFromPoint(POINT{x,y}).0 as usize).join().unwrap();
+                let region=(0.0,0.0,80.0,32.0);
+                let display = layered_display.then(|| {
+                    let mut layered = crate::layered::Layered::new().unwrap();
+                    let pixels = vec![255; 80 * 32 * 4];
+                    assert!(layered.present(island, [80, 32], &pixels).unwrap());
+                    let display = layered.display();
+                    native.layering = Layering::Active(layered);
+                    display
+                });
+                native.update(region,(0.0,0.0,0.0,0.0),None,None,None,false,1.0,false,false,None);
+                let display_stayed_visible = display.is_none_or(|hwnd| IsWindowVisible(hwnd).as_bool());
+                let center=find(120,84);
+                let margin=find(130,96);
+                native.update(region,region,None,None,None,false,1.0,false,true,None);
+                let panel=find(120,84);
+                drop(native);
+                let _=DestroyWindow(island);
+                let _=DestroyWindow(tab);
+                *hit().lock().unwrap_or_else(|e|e.into_inner())=saved;
+                assert!(display_stayed_visible, "穿透时分层画面仍应可见");
+                assert_eq!((center,margin),(tab.0 as usize,tab.0 as usize),"开启穿透后下方窗口应获得命中");
+                assert_eq!(panel,island.0 as usize,"展开后面板应恢复命中");
+            }
         }
     }
 
