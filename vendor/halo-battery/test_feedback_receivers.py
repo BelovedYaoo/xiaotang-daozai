@@ -9,7 +9,7 @@ from unittest.mock import patch
 from worker import Engine, Gateway, Receiver, ScopedProvider
 with patch.dict(sys.modules, {"hid": ModuleType("hid")}):
     import feedback_receivers as readers
-    from providers import lamzu, rapoo
+    from providers import flydigi, lamzu, rapoo
 
 
 L8 = readers.MachenikeL8MaxProvider
@@ -150,6 +150,22 @@ class FeedbackReceiversTests(unittest.TestCase):
             dev = FakeDevice((64, 64, 0), replies)
             self.assertEqual(self.poll(provider, dev, selected), [])
             self.assertEqual(len(dev.writes), queries)
+
+    def test_black_warrior_models_take_their_name_and_battery_tier_from_the_reply(self):
+        for model, expected in ((85, "飞智黑武士 4 Pro"), (91, "飞智黑武士 4 Pro"),
+                                (105, "飞智黑武士 4 Pro"), (130, "飞智黑武士 5 Pro"), (84, None)):
+            dev = FakeDevice((33, 33, 0))
+            packet = bytearray(report("5A A5 01 00 00", 32))
+            packet[5], packet[6], packet[11] = model, 2, 3
+            dev.read = lambda *_: bytes(packet) if len(dev.writes) >= 2 else b""
+            hid = SimpleNamespace(device=lambda: dev)
+            rows = [{"product_id": 0x2401, "usage_page": 0xFFA0, "usage": 1, "path": b"pad"}]
+            with patch.object(flydigi, "hid", hid), patch.object(flydigi.hidlist, "enumerate", return_value=rows):
+                sample = flydigi.read_connected([])
+            if expected:
+                self.assertEqual((sample.name, sample.level, sample.charging), (expected, 60, False))
+            else:
+                self.assertIsNone(sample)
 
     def test_g3m_and_incott_feedback_paths(self):
         provider = readers.HecateG3mProProvider

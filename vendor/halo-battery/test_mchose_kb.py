@@ -77,12 +77,18 @@ class MchoseKeyboardTests(unittest.TestCase):
         self.assertEqual(results, [])
         device.write.assert_not_called()
 
+    def test_g87_v2_can_share_the_2001_receiver_without_becoming_a_k87(self):
+        for product, name in (("MCHOSE G87 V2 2.4G", "迈从 G87 V2"), ("2.4G Receiver", "迈从 2.4G 键盘")):
+            results, _ = self.poll(0x2001, {"control": {
+                "usage_page": 0xFF02, "usage": 2, "interface_number": 1, "product_string": product}})
+            self.assertEqual(results[0]["name"], name)
+
     def test_k87_preserves_original_interface_and_charging_semantics(self):
         body = bytearray(G98_V2_REPLY[:-1])
         body[5:7] = bytes((50, 0x10))
         frame = bytes(body) + bytes((sum(body) & 0xFF,))
         results, device = self.poll(0x2001, {
-            "control": {"usage_page": 0xFF02, "usage": 2, "interface_number": 1},
+            "control": {"usage_page": 0xFF02, "usage": 2, "interface_number": 1, "product_string": "MCHOSE K87"},
         }, frame)
         self.assertEqual((results[0]["name"], results[0]["level"], results[0]["charging"]),
                          ("MCHOSE K87", 50, True))
