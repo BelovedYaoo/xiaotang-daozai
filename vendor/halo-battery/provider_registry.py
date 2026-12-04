@@ -96,7 +96,8 @@ from providers.base import DeviceStatus, Provider
 
 from feedback_receivers import (
     AjazzAk820MaxPlusProvider, AjazzAk980V2Provider, AtkN9V2UltraProvider, AtkNanoMProvider,
-    AulaF87ProV2DProvider,
+    AulaF87ProV2DProvider, AulaSc800MaxProvider, DarkrimShadowProvider, EweadnS9Pro103dProvider, EweadnX23Provider, HecateG5MaxProvider,
+    HecateG3mProProvider, Incott8kProvider, VgnFalcon3Provider, VgnV87Provider,
     DareuEk87ProProvider, EweadnS9ProProvider, EweadnX87V2OneKProvider, EweadnX87V2Provider,
     FlydigiApex5Provider, GanssGs3104tProProvider,
     HecateG4mProProvider, HyperXStingerCoreProvider, InphicIn9NearlinkProvider, IpiQiProProvider,
@@ -109,7 +110,7 @@ from feedback_receivers import (
     VgnV98ProV4Provider, VgnV98ProV4TimiProvider, XiaomiGamingMouse2Provider,
     XiaomiMouse4ProProvider, ZornherZh980Provider,
 )
-from mchose_a7 import PID as MC_PID, MchoseA7Provider, control_collections, product_name
+from mchose_a7 import PID as MC_PID, MchoseA7AlternateProvider, MchoseA7Provider, control_collections, product_name
 from mchose_feedback import MchoseG3V2Provider, MchoseV9Pro2Provider
 from mouse_receivers import AtkNanoReceiverProvider, DareuEm905Provider, RapooMt760MiniProvider, RapooVt9AirProvider, VgnF1MobaProvider
 from regional_receivers import EweadnX87Provider, MchoseG3AProvider, Wave75Provider
@@ -208,6 +209,7 @@ PROVIDERS = (
     WLmouseProvider,
     MchoseReceiverProvider,
     MchoseA7Provider,
+    MchoseA7AlternateProvider,
     HyperXAlpha2Provider,
     HyperXCloud3Provider,
     HyperXCloudCoreProvider,
@@ -327,6 +329,15 @@ PROVIDERS = (
     XiaomiMouse4ProProvider,
     XiaomiGamingMouse2Provider,
     EweadnS9ProProvider,
+    EweadnS9Pro103dProvider,
+    HecateG5MaxProvider,
+    HecateG3mProProvider,
+    Incott8kProvider,
+    AulaSc800MaxProvider,
+    EweadnX23Provider,
+    DarkrimShadowProvider,
+    VgnFalcon3Provider,
+    VgnV87Provider,
     AtkN9V2UltraProvider,
     AtkNanoMProvider,
     HyperXStingerCoreProvider,
