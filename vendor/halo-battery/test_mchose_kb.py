@@ -10,7 +10,7 @@ from test_worker import FakeTransport
 
 with patch.dict(sys.modules, {"hid": ModuleType("hid")}):
     from provider_registry import PROVIDERS, MchoseKbProvider
-    from providers import mchose_kb
+    from providers import mchose_k99, mchose_kb
 
 
 G98_V2_REPLY = bytes.fromhex("13 4A 01 00 02 39 00 00 00 00 00 00 00 00 00 00 00 00 00 99")
@@ -18,6 +18,18 @@ REQUEST = bytes.fromhex("13 4A 01") + bytes(16) + b"\x5e"
 
 
 class MchoseKeyboardTests(unittest.TestCase):
+    def test_shared_glw_receiver_names_an_idle_keyboard_from_its_own_descriptor(self):
+        for product, expected in (("MCHOSE G75 V2 2.4G", "迈从 G75 V2"), ("MCHOSE K99 V3 2.4G", "MCHOSE K99 V3"),
+                                  ("2.4G Receiver", "迈从 2.4G 键盘")):
+            record = dict(product_id=0x3033, product_string=product, usage_page=1, usage=0, path=b"glw")
+            activity = Mock()
+            activity.active.return_value = False
+            with patch.object(mchose_k99.hidlist, "enumerate", return_value=[record]), patch.object(mchose_k99, "hid", Mock()):
+                status, = mchose_k99.MchoseK99Provider(activity).poll()
+                self.assertEqual(status.name, expected)
+                self.assertIsNone(status.level)
+                mchose_k99.hid.device.assert_not_called()
+
     def poll(self, pid, rows, frame=G98_V2_REPLY):
         receiver = Receiver(0x41E4, pid, rf"USB\VID_41E4&PID_{pid:04X}\RADIO")
         device = Mock()
