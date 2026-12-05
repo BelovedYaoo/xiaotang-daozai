@@ -22,7 +22,7 @@ pub(crate) fn hidden_icons_action(ui: &mut egui::Ui) {
     let id = ui.make_persistent_id("windows-hidden-icons-action");
     let action = ui.data_mut(|data| data.get_temp::<Action>(id).unwrap_or_default());
     let button = ui.add_enabled(!matches!(action, Action::Opening),
-        egui::Button::new(crate::tr!("打开 Windows 隐藏图标", "Open Windows hidden icons")))
+        egui::Button::new(crate::tr!("显示隐藏的图标", "Show hidden icons")))
         .on_hover_text(crate::tr!("面板会在 Windows 托盘所在的屏幕打开。", "The panel opens on the screen with the Windows tray."));
     if button.clicked() {
         let ctx = ui.ctx().clone();

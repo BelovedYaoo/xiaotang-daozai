@@ -2560,7 +2560,10 @@ impl App {
                             });
                         });
                         #[cfg(windows)]
-                        settings_card(ui, crate::settings_window::hidden_icons_action);
+                        {
+                            settings_label(ui,crate::tr!("系统托盘", "System tray"));
+                            settings_card(ui, crate::settings_window::hidden_icons_action);
+                        }
                         settings_label(ui,crate::tr!("设置页外观", "Settings Appearance"));
                         settings_card(ui,|ui|{
                             use crate::settings_theme::SettingsTheme;

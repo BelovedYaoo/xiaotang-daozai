@@ -42,7 +42,9 @@ fn settings_hidden_icons_stays_available_when_the_island_passes_through_clicks()
     };
     let _ = frame(&mut h);
     let first = frame(&mut h);
-    let label = crate::tr!("打开 Windows 隐藏图标", "Open Windows hidden icons");
+    let title = crate::tr!("系统托盘", "System tray");
+    assert!(first.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == title)));
+    let label = crate::tr!("显示隐藏的图标", "Show hidden icons");
     let pos = first.shapes.iter().find_map(|shape| match &shape.shape {
         egui::Shape::Text(t) if t.galley.text() == label
             && shape.clip_rect.contains_rect(t.visual_bounding_rect()) => Some(t.visual_bounding_rect().center()),
