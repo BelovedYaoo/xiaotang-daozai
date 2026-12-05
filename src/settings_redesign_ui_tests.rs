@@ -44,17 +44,36 @@ fn settings_hidden_icons_stays_available_when_the_island_passes_through_clicks()
     let first = frame(&mut h);
     let title = crate::tr!("系统托盘", "System tray");
     assert!(first.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == title)));
+    assert!(!h.app.settings.show_tray_shortcut);
+    let toggle = crate::tr!("在岛上显示托盘按钮", "Show tray button on the island");
+    let row_y = first.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(t) if t.galley.text() == toggle => Some(t.visual_bounding_rect().center().y),
+        _ => None,
+    }).expect("设置页应显示托盘入口的开关");
+    let switch = first.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Rect(r) if (r.rect.size()-egui::vec2(34.0,20.0)).length()<0.1
+            && (r.rect.center().y-row_y).abs()<8.0 => Some(r.rect.center()),
+        _ => None,
+    }).expect("托盘开关应与标题对齐");
     let label = crate::tr!("显示隐藏的图标", "Show hidden icons");
     let pos = first.shapes.iter().find_map(|shape| match &shape.shape {
         egui::Shape::Text(t) if t.galley.text() == label
             && shape.clip_rect.contains_rect(t.visual_bounding_rect()) => Some(t.visual_bounding_rect().center()),
         _ => None,
     }).expect("设置首页应显示隐藏图标按钮");
-    for pressed in [true, false] {
-        *input.lock().unwrap() = vec![egui::Event::PointerMoved(pos),
-            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
-        let _ = frame(&mut h);
+    let click = |h: &mut H, pos| {
+        for pressed in [true, false] {
+            *input.lock().unwrap() = vec![egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
+            let _ = frame(h);
+        }
+    };
+    for expected in [true, false] {
+        click(&mut h, switch);
+        assert_eq!(h.app.settings.show_tray_shortcut, expected);
+        assert_eq!(crate::model::Settings::load().show_tray_shortcut, expected);
     }
+    click(&mut h, pos);
     let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
     let hint = crate::tr!("找不到隐藏图标按钮。可能没有隐藏图标，或 Windows 已关闭此菜单。", "The hidden icons button could not be found. There may be no hidden icons, or Windows may have disabled the menu.");
     loop {
@@ -65,6 +84,83 @@ fn settings_hidden_icons_stays_available_when_the_island_passes_through_clicks()
     }
     assert_eq!(OPENS.load(Ordering::SeqCst), 1);
     assert!(h.app.settings.minimal);
+}
+
+#[cfg(windows)]
+#[test]
+fn island_hidden_icons_keeps_clear_of_other_header_controls() {
+    use crate::model::{Dock, IslandShape, Skin};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let rect = |h: &H, name| h.ctx.read_response(egui::Id::new(("card", true, name))).map(|r| r.interact_rect);
+    for (dock, shape) in [(Dock::Top, IslandShape::Notch), (Dock::Left, IslandShape::Pill), (Dock::Right, IslandShape::Notch)] {
+        let mut h = H::new();
+        h.app.settings.dock = dock;
+        h.app.settings.island_shape = shape;
+        h.app.show_page(crate::app::SHELF_PAGE);
+        for _ in 0..48 { frame_control_draw(&mut h, None, vec![]); }
+        assert!(rect(&h, "page-settings").is_some());
+        assert!(rect(&h, "system-tray").is_none());
+
+        h.app.settings.show_tray_shortcut = true;
+        for playing in [false, true] {
+            if playing {
+                h.media = crate::smtc::NowPlaying { title: "测试曲目".into(), artist: "测试歌手".into(),
+                    playing: true, ..Default::default() };
+            }
+            for skin in [Skin::Classic, Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::Fluid] {
+                h.app.settings.skin = skin;
+                for _ in 0..4 { frame_control_draw(&mut h, None, vec![]); }
+                let tray = rect(&h, "system-tray").unwrap_or_else(|| panic!("{dock:?} {skin:?} 未显示托盘按钮"));
+                assert!((tray.size()-egui::vec2(26.0,28.0)).length()<0.1);
+                for name in ["page-settings", "hold-open", "shelf-add", "header-music"] {
+                    if let Some(control) = rect(&h, name) {
+                        assert!(!tray.intersects(control), "{dock:?} {skin:?} 托盘和 {name} 的点击区重叠");
+                    }
+                }
+            }
+        }
+        h.app.settings.show_tray_shortcut = false;
+        for _ in 0..3 { frame_control_draw(&mut h, None, vec![]); }
+        assert!(rect(&h, "system-tray").is_none());
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn island_hidden_icons_button_opens_through_the_shared_action_and_reports_failure() {
+    use crate::wechat::HiddenIconsError;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static OPENS: AtomicUsize = AtomicUsize::new(0);
+    fn open() -> Result<(), HiddenIconsError> {
+        OPENS.fetch_add(1, Ordering::SeqCst);
+        Err(HiddenIconsError::TaskbarUnavailable)
+    }
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.show_tray_shortcut = true;
+    h.ctx.data_mut(|data| data.insert_temp(egui::Id::new("windows-hidden-icons-test-action"),
+        open as fn() -> Result<(), HiddenIconsError>));
+    let id = egui::Id::new(("card", true, "system-tray"));
+    for _ in 0..6 { frame_control_draw(&mut h, None, vec![]); }
+    assert!(h.ctx.read_response(id).is_none(), "收起时不显示入口");
+    h.app.show_page(crate::app::MUSIC_PAGE);
+    for _ in 0..48 { frame_control_draw(&mut h, None, vec![]); }
+    let pos = h.ctx.read_response(id).expect("展开后应显示托盘按钮").interact_rect.center();
+    for pressed in [true, false] {
+        frame_control_draw(&mut h, Some(pos), vec![egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }]);
+    }
+
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let hint = crate::tr!("暂时无法打开托盘，请重试", "Could not open the tray. Try again.");
+    loop {
+        frame_control_draw(&mut h, Some(pos), vec![]);
+        if h.shapes.iter().any(|shape| matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text() == hint)) {break;}
+        assert!(std::time::Instant::now() < until, "岛上应显示打开失败的提示");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(OPENS.load(Ordering::SeqCst), 1);
 }
 
 #[test]

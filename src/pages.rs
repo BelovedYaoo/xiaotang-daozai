@@ -789,7 +789,7 @@ impl App {
         // 拖文件进来时回到「文件」分栏。
         if drag > 0.002 { self.shelf_tab = 0; }
         self.shelf_tabs(header, 13.0);
-        let header=header.shifted(-self.header_music_shift(),0.0);
+        let header=header.shifted(-self.right_header_shift(),0.0);
         if self.shelf_tab == 1 {
             self.page_clipboard(c, &header, env, cmds);
             return;
