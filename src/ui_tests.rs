@@ -1496,6 +1496,7 @@ struct H {
     system_idle: Option<f64>,
     screen_locked: bool,
     fullscreen: bool,
+    fullscreen_game: bool,
     browser_at_top: Option<bool>,
     file_drop_zone:Option<Rect>,
     hovered_files:Vec<egui::HoveredFile>,
@@ -1516,7 +1517,7 @@ impl H {
         std::env::set_var("DAOZAI_DATA_DIR", &dir);
         let ctx = egui::Context::default();
         let app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
-        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
+        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,fullscreen_game:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
         self.frame_at_refresh(events, 60.0);
@@ -1533,6 +1534,8 @@ impl H {
             focused: true,
             ..Default::default()
         };
+        let monitor = crate::display_layout::Bounds { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let activity = crate::display_layout::Fullscreen { monitor, game: self.fullscreen_game };
         let env = Env {
             t: self.t,
             interaction_interval: std::time::Duration::from_secs_f64(1.0 / hz),
@@ -1549,7 +1552,7 @@ impl H {
             network:self.network,
             idle_seconds:self.system_idle,
             screen_locked:self.screen_locked,
-            fullscreen_hidden:self.fullscreen && self.app.settings.hide_fullscreen,
+            fullscreen_hidden:self.fullscreen && activity.hides_island(&self.app.settings, Some(monitor), false),
             browser_at_top:self.browser_at_top,
             ..Default::default()
         };
@@ -2997,6 +3000,49 @@ fn music_lyrics_respect_the_switch_and_do_not_show_stale_or_unsynced_lines() {
     assert!(h.app.island_lyric().is_none(),"换歌后不能显示上一首的歌词");
     h.app.set_lyrics("Another track","Artist",120.0,crate::lyrics::from_plain("没有时间戳的歌词"));h.frame(vec![]);
     assert!(h.app.island_lyric().is_none(),"不能将纯文本歌词伪装成当前句");
+}
+
+#[test]
+fn fullscreen_preferences_round_trip_independently() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _h = H::new();
+    let path = crate::model::config_dir().join("settings.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for hide in [false, true] {
+        std::fs::write(&path, format!("hide_fullscreen={}\n", hide as u8)).unwrap();
+        let mut settings = crate::model::Settings::load();
+        assert_eq!(settings.hide_fullscreen, hide);
+        assert!(settings.fullscreen_game_guard);
+        for guard in [false, true] {
+            settings.fullscreen_game_guard = guard;
+            settings.save();
+            let saved = crate::model::Settings::load();
+            assert_eq!((saved.hide_fullscreen, saved.fullscreen_game_guard), (hide, guard));
+        }
+    }
+}
+
+#[test]
+fn fullscreen_hover_stays_closed_until_the_pointer_reenters() {
+    let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.settings.hide_fullscreen = false;
+    h.fullscreen = true;
+    let island = Pos2::new(WIN_W / 2.0, 12.0);
+    h.hover(island, 0.8);
+    assert!(h.app.open, "只开游戏防误触时，全屏视频仍可展开岛仔");
+    h.fullscreen_game = true;
+    h.frame(vec![]);
+    assert!(!h.app.open, "进入全屏应立即收起已展开的岛仔");
+    h.hover(island, 0.8);
+    h.click(island);
+    assert!(!h.app.open, "鼠标停在隐藏的岛上不能触发展开");
+    h.fullscreen = false;
+    h.hover(island, 0.8);
+    assert!(!h.app.open, "切出时不能沿用游戏里的悬停");
+    h.hover(Pos2::new(WIN_W - 1.0, PH + 30.0), 0.1);
+    h.hover(island, 0.8);
+    assert!(h.app.open, "重新移入后应能照常展开");
 }
 
 #[test]
@@ -8462,7 +8508,7 @@ fn general_settings_controls_fit_when_resizing_to_minimum_width() {
             *capture.lock().unwrap()=Some(ctx.run(input,|ctx|(viewport.viewport_ui_cb)(ctx)));
         });
         // 皮肤与大小在「外观」，位置微调在「位置」。
-        for (tab,labels) in [(crate::extras::SETTINGS_TAB_APPEARANCE,vec!["经典","奶油","毛玻璃·浅","毛玻璃·深","悬浮云","恢复默认"]),(crate::extras::SETTINGS_TAB_POSITION,vec!["恢复居中"])] {
+        for (tab,labels) in [(0,vec!["全屏时隐藏","游戏全屏防误触"]),(crate::extras::SETTINGS_TAB_APPEARANCE,vec!["经典","奶油","毛玻璃·浅","毛玻璃·深","悬浮云","恢复默认"]),(crate::extras::SETTINGS_TAB_POSITION,vec!["恢复居中"])] {
         h.app.settings_tab=tab;
         for _ in 0..3 {let _=h.ctx.run(Default::default(),|ctx|h.app.settings_ui(ctx,false));}
         let frame=output.lock().unwrap().take().unwrap();
