@@ -314,6 +314,7 @@ impl Shell {
         #[cfg(windows)]
         let native = {
             let mut window = daozai::native::Window::new(cc);
+            daozai::native::set_mouse_passthrough_key(app.settings.mouse_passthrough_key);
             #[cfg(feature = "sdk-material")]
             let material_window = window.as_ref().and_then(daozai::native::Window::material_window).is_some();
             #[cfg(not(feature = "sdk-material"))]
@@ -1337,6 +1338,8 @@ impl eframe::App for Shell {
         #[cfg(not(windows))] let autostart = daozai::model::AutostartState::Off;
         let settings_start=Instant::now();
         self.app.settings_ui(ctx, autostart);
+        #[cfg(windows)]
+        daozai::native::set_mouse_passthrough_key(self.app.settings.mouse_passthrough_key);
         let settings_cost=settings_start.elapsed();
         #[cfg(windows)]
         if Self::sync_capture_exclusion(&mut self.app, self.native.as_mut()) {

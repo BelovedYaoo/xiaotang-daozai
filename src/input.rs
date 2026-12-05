@@ -177,7 +177,7 @@ impl SwitchKeys {
 mod shortcuts {
     use super::*;
     use std::cell::RefCell;
-    use windows::Win32::{Foundation::{HINSTANCE,LPARAM,LRESULT,WPARAM},System::LibraryLoader::GetModuleHandleW,UI::{Input::KeyboardAndMouse::VK_F9,WindowsAndMessaging::*}};
+    use windows::Win32::{Foundation::{HINSTANCE,LPARAM,LRESULT,WPARAM},System::LibraryLoader::GetModuleHandleW,UI::WindowsAndMessaging::*};
     thread_local!{static KEYS:RefCell<SwitchKeys>=RefCell::new(SwitchKeys::default());}
     pub struct Shortcuts(HHOOK);
     impl Shortcuts {
@@ -195,9 +195,7 @@ mod shortcuts {
             let event=&*(lp.0 as *const KBDLLHOOKSTRUCT);
             if !event.flags.contains(LLKHF_INJECTED){
                 let down=matches!(wp.0 as u32,WM_KEYDOWN|WM_SYSKEYDOWN);
-                if event.vkCode == VK_F9.0 as u32 {
-                    crate::native::click_through_key_changed(down);
-                }
+                crate::native::click_through_key_changed(event.vkCode, down);
                 let foreground=GetForegroundWindow();
                 let thread=GetWindowThreadProcessId(foreground,None);
                 let mut info=GUITHREADINFO{cbSize:std::mem::size_of::<GUITHREADINFO>()as u32,..Default::default()};

@@ -13,13 +13,14 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use crate::model::MousePassthroughKey;
 use crate::poll_clock::PollClock;
 use crate::window_bounds::{preserve_overlap, WindowBounds};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreatePolygonRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_OR, WINDING};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_F9, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_CONTROL, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -73,6 +74,7 @@ struct ClickThroughHold {
     hwnd: HWND,
     backdrop: Option<HWND>,
     passive: bool,
+    key: MousePassthroughKey,
     key_down: bool,
     active: bool,
 }
@@ -116,7 +118,36 @@ fn any_mouse_button_down() -> bool {
         .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) < 0 })
 }
 
-pub(crate) fn click_through_key_changed(down: bool) {
+fn held_after_key_event(key: MousePassthroughKey, code: u32, down: bool, is_down: impl Fn(u16) -> bool) -> Option<bool> {
+    let key = key.virtual_key();
+    if code == u32::from(key) { return Some(down); }
+    let [left, right] = match key {
+        key if key == VK_MENU.0 => [VK_LMENU.0, VK_RMENU.0],
+        key if key == VK_CONTROL.0 => [VK_LCONTROL.0, VK_RCONTROL.0],
+        key if key == VK_SHIFT.0 => [VK_LSHIFT.0, VK_RSHIFT.0],
+        _ => return None,
+    };
+    // 钩子收到事件时，这个键的异步状态还没更新。只查询另一侧按键。
+    if code == u32::from(left) { Some(down || is_down(right)) }
+    else if code == u32::from(right) { Some(down || is_down(left)) }
+    else { None }
+}
+
+pub(crate) fn click_through_key_changed(code: u32, down: bool) {
+    let key = CLICK_THROUGH_HOLD.get().key;
+    if let Some(held) = held_after_key_event(key, code, down, |key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 }) {
+        update_click_through_key(held);
+    }
+}
+
+pub fn set_mouse_passthrough_key(key: MousePassthroughKey) {
+    let hold = CLICK_THROUGH_HOLD.get();
+    if hold.key == key { return; }
+    CLICK_THROUGH_HOLD.set(ClickThroughHold { key, ..hold });
+    update_click_through_key(false);
+}
+
+fn update_click_through_key(down: bool) {
     let hold = CLICK_THROUGH_HOLD.get();
     if hold.hwnd.0.is_null() || hold.key_down == down { return; }
     ClickThroughHold::sync(down, any_mouse_button_down());
@@ -1229,7 +1260,7 @@ impl Window {
         // 仅在拖动进入感应区后扩大 OLE 接收区域，避免普通点击改变透明窗口裁剪。
         let hold = CLICK_THROUGH_HOLD.get();
         let temporary_passthrough = hold.hwnd == self.hwnd && (hold.key_down || hold.active)
-            && ClickThroughHold::sync(unsafe { GetAsyncKeyState(VK_F9.0 as i32) < 0 }, any_mouse_button_down());
+            && ClickThroughHold::sync(hold.key_down && unsafe { GetAsyncKeyState(i32::from(hold.key.virtual_key())) < 0 }, any_mouse_button_down());
         let button_down=unsafe{GetAsyncKeyState(VK_LBUTTON.0 as i32)<0 || GetAsyncKeyState(VK_RBUTTON.0 as i32)<0};
         let zone=file_drop_zone.filter(|_| !temporary_passthrough).map(|(x,y,w,h)|(px(x),px(y),px(x+w),px(y+h)));
         let canvas=self.canvas_rect();
@@ -2041,6 +2072,17 @@ mod tests {
     }
 
     #[test]
+    fn hold_click_through_uses_the_new_key_event_and_keeps_the_other_alt_key_held() {
+        let key = MousePassthroughKey::default();
+        let left = VK_LMENU.0;
+        let right = VK_RMENU.0;
+        assert_eq!(held_after_key_event(key, left.into(), true, |_| false), Some(true));
+        assert_eq!(held_after_key_event(key, right.into(), false, |key| key == left), Some(true));
+        assert_eq!(held_after_key_event(key, left.into(), false, |key| key == left), Some(false));
+        assert_eq!(held_after_key_event(key, u32::from(b'A'), true, |_| true), None);
+    }
+
+    #[test]
     fn hold_click_through_keeps_native_hit_ownership_until_mouse_up() {
         let _guard = NATIVE_STATE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
         unsafe {
@@ -2076,13 +2118,13 @@ mod tests {
                 assert_eq!(hit(), island);
                 ClickThroughHold::sync(false, false);
                 PAGE_WHEEL_TARGET.set(Some((island, RECT::default())));
-                click_through_key_changed(true);
-                assert_eq!(hit(), below, "F9 生效应早于下一次窗口更新");
+                click_through_key_changed(VK_LMENU.0.into(), true);
+                assert_eq!(hit(), below, "Alt 生效应早于下一次窗口更新");
                 assert!(!IsWindowVisible(backdrop).as_bool());
                 assert!(PAGE_WHEEL_TARGET.get().is_none());
                 assert!(display.as_ref().is_none_or(|layer| IsWindowVisible(layer.display()).as_bool()));
 
-                assert!(ClickThroughHold::sync(false, true), "先松 F9 时，底层仍应收到鼠标松开");
+                assert!(ClickThroughHold::sync(false, true), "先松 Alt 时，底层仍应收到鼠标松开");
                 assert_eq!(hit(), below);
                 assert!(!ClickThroughHold::sync(false, false));
                 assert_eq!(hit(), island);
@@ -2096,11 +2138,23 @@ mod tests {
                     assert_eq!(GetWindowLongPtrW(island, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize, 0);
                 }
 
+                let custom = MousePassthroughKey::parse("F9");
+                click_through_key_changed(VK_LMENU.0.into(), true);
+                assert_eq!(hit(), below);
+                set_mouse_passthrough_key(custom);
+                assert_eq!(hit(), island, "改键后旧键应立即解除穿透");
+                click_through_key_changed(VK_LMENU.0.into(), true);
+                assert_eq!(hit(), island);
+                click_through_key_changed(custom.virtual_key().into(), true);
+                assert_eq!(hit(), below);
+                click_through_key_changed(custom.virtual_key().into(), false);
+                assert_eq!(hit(), island);
+
                 let hold = CLICK_THROUGH_HOLD.get();
                 CLICK_THROUGH_HOLD.set(ClickThroughHold { passive: true, ..hold });
                 set_mouse_passthrough_style(island, true, layered);
-                click_through_key_changed(true);
-                click_through_key_changed(false);
+                click_through_key_changed(custom.virtual_key().into(), true);
+                click_through_key_changed(custom.virtual_key().into(), false);
                 assert_eq!(hit(), below, "快捷键松开时应保留原有的穿透状态");
 
                 CLICK_THROUGH_HOLD.set(ClickThroughHold::default());
