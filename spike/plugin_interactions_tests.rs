@@ -90,6 +90,86 @@ fn queue_note(host: &mut LocalPlugins, current: u64, note: &str) -> bool {
 }
 
 #[test]
+fn native_actions_queue_in_order_and_keep_unsubmitted_form_text() -> Result<()> {
+    use super::super::management_test::frame;
+    let fixture = Fixture::new()?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh({storage}) {
+    return {storage, status:{state:"idle",label:"连续操作",
+        fields:[{key:"note",label:"便签",max:80,multiline:true}],
+        actions:[{id:"save",label:"保存"},{id:"filter",label:"筛选"},{id:"reject",label:"校验"}],
+        items:[{label:"第一项",action:"first"},{label:"第二项",action:"second"}]}};
+}
+function action(input) {
+    const {id,form} = input.action;
+    if (id === "reject") {
+        const output = refresh({storage:input.storage});
+        output.status.state = "error";
+        output.status.summary = form.note ? "未能保存" : "请输入便签";
+        return output;
+    }
+    const storage = {order:[...(input.storage?.order || []), id]};
+    if (id === "save") storage.note = form.note;
+    return refresh({storage});
+}"#)?;
+    let mut host=fixture.host()?;
+    let current=revision(&host);
+    let ctx=egui::Context::default();
+    crate::theme::load_fonts(&ctx);
+    let draft="未提交\n下一行";
+    host.interactions.forms.insert(ID.into(), FormDraft {
+        revision:current, values:Values::from([("note".into(), draft.into())]),
+    });
+
+    assert!(host.submit_action(&ctx, ID, current, ClickTarget::Item(0)));
+    host.tick(true, true, TODAY);
+    assert!(host.jobs.contains_key(ID));
+    assert!(host.submit_action(&ctx, ID, current, ClickTarget::Item(1)));
+    let draw = |host: &mut LocalPlugins, ui: &mut egui::Ui| {
+        let bounds=egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(419.0, 380.0));
+        host.draw_status_controls(
+            &Card::new(ui, bounds.min, bounds), ID,
+            crate::plugin_status_ui::StatusBackdrop { palette:None, island:egui::Color32::BLACK },
+            true, false, crate::display_layout::DEFAULT_INTERACTION_INTERVAL,
+        );
+    };
+    let output=frame(&ctx, vec![], |ui| draw(&mut host, ui));
+    let position=output.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text()=="筛选" => Some(text.visual_bounding_rect().center()),
+        _ => None,
+    }).expect("执行列表动作期间仍可点筛选");
+    frame(&ctx, vec![egui::Event::PointerMoved(position)], |ui| draw(&mut host, ui));
+    let mouse=|pressed| egui::Event::PointerButton {
+        pos:position, button:egui::PointerButton::Primary, pressed, modifiers:Default::default(),
+    };
+    frame(&ctx, vec![mouse(true)], |ui| draw(&mut host, ui));
+    settle(&mut host);
+    assert_ne!(revision(&host), current);
+    frame(&ctx, vec![mouse(false)], |ui| draw(&mut host, ui));
+    settle(&mut host);
+
+    assert_eq!(host.records[ID].storage["order"], json!(["first", "second", "filter"]));
+    assert_eq!(host.interactions.forms[ID].revision, current);
+    assert_eq!(host.interactions.forms[ID].values["note"], draft);
+    assert!(!host.submit_action(&ctx, ID, current, ClickTarget::Item(0)));
+
+    assert!(host.submit_action(&ctx, ID, revision(&host), ClickTarget::Button(2)));
+    settle(&mut host);
+    assert_eq!(host.interactions.forms[ID].values["note"], draft, "插件提示校验失败时保留输入");
+    assert!(host.submit_action(&ctx, ID, revision(&host), ClickTarget::Button(0)));
+    host.tick(true, true, TODAY);
+    host.interactions.forms.get_mut(ID).unwrap().values.insert("note".into(), "提交后又输入".into());
+    settle(&mut host);
+    assert_eq!(host.records[ID].storage["note"], draft);
+    assert_eq!(host.interactions.forms[ID].values["note"], "提交后又输入");
+    assert!(host.submit_action(&ctx, ID, revision(&host), ClickTarget::Button(0)));
+    settle(&mut host);
+    assert_eq!(host.records[ID].storage["note"], "提交后又输入");
+    assert!(!host.interactions.forms.contains_key(ID), "脚本读到且成功提交的文字应清空");
+    Ok(())
+}
+
+#[test]
 fn pinned_entry_refresh_and_action_follow_the_clicked_view() -> Result<()> {
     let fixture = Fixture::new()?;
     let mut host = fixture.pinned_host(r#"
