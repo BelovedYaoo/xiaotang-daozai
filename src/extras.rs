@@ -2576,13 +2576,9 @@ impl App {
                         }
                         #[cfg(windows)]
                         settings_card(ui, |ui| {
-                            let mut passthrough = self.mouse_passthrough();
                             setting_row(ui, crate::tr!("鼠标穿透", "Mouse click-through"),
-                                crate::tr!("开启后，鼠标可操作岛仔下方的应用。回到这里即可关闭。", "Interact with apps behind Daozai. Return here to turn click-through off."),
-                                &mut passthrough);
-                            if passthrough != self.mouse_passthrough() {
-                                self.toggle_mouse_passthrough();
-                            }
+                                crate::tr!("开启后，按住下方快捷键再点击，可操作岛仔下方的应用。", "Enable to hold the key below and click through to the app behind Daozai."),
+                                &mut self.mouse_passthrough_enabled);
                             ui.separator();
                             let key = &mut self.settings.mouse_passthrough_key;
                             settings_control_row(ui, crate::tr!("鼠标穿透快捷键", "Click-through key"), 122.0, |ui| {
@@ -2593,8 +2589,6 @@ impl App {
                                         }
                                     }).response
                             });
-                            settings_hint(ui, crate::tr!("常驻穿透关闭时，按住此键再点击可临时穿透。",
-                                "When click-through is off, hold this key and click to pass through temporarily."));
                         });
                         settings_label(ui,crate::tr!("设置页外观", "Settings Appearance"));
                         settings_card(ui,|ui|{

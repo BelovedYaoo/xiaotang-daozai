@@ -74,7 +74,7 @@ struct ClickThroughHold {
     hwnd: HWND,
     backdrop: Option<HWND>,
     passive: bool,
-    key: MousePassthroughKey,
+    key: Option<MousePassthroughKey>,
     key_down: bool,
     active: bool,
 }
@@ -134,13 +134,13 @@ fn held_after_key_event(key: MousePassthroughKey, code: u32, down: bool, is_down
 }
 
 pub(crate) fn click_through_key_changed(code: u32, down: bool) {
-    let key = CLICK_THROUGH_HOLD.get().key;
+    let Some(key) = CLICK_THROUGH_HOLD.get().key else { return; };
     if let Some(held) = held_after_key_event(key, code, down, |key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 }) {
         update_click_through_key(held);
     }
 }
 
-pub fn set_mouse_passthrough_key(key: MousePassthroughKey) {
+pub fn set_mouse_passthrough_key(key: Option<MousePassthroughKey>) {
     let hold = CLICK_THROUGH_HOLD.get();
     if hold.key == key { return; }
     CLICK_THROUGH_HOLD.set(ClickThroughHold { key, ..hold });
@@ -806,17 +806,10 @@ impl Window {
         }
     }
 
-    pub fn release_pointer_input(&mut self) {
-        self.set_page_scroll_area(None, 1.0);
-        unsafe {
-            if GetCapture() == self.hwnd {
-                let _ = ReleaseCapture();
-            }
-        }
-    }
-
     pub fn holding_through_strip(&self)->bool {
-        use windows::Win32::UI::Input::KeyboardAndMouse::VK_MBUTTON;
+        let hold = CLICK_THROUGH_HOLD.get();
+        // 临时穿透只改点击目标，避让细条自己的拖动规则继续按原来的命中区域判断。
+        if hold.hwnd == self.hwnd && hold.active && !hold.passive { return false; }
         unsafe {GetWindowLongPtrW(self.hwnd,GWL_EXSTYLE) & WS_EX_TRANSPARENT.0 as isize != 0
             && [VK_LBUTTON,VK_RBUTTON,VK_MBUTTON].iter().any(|key|GetAsyncKeyState(key.0 as i32)<0)}
     }
@@ -1260,7 +1253,9 @@ impl Window {
         // 仅在拖动进入感应区后扩大 OLE 接收区域，避免普通点击改变透明窗口裁剪。
         let hold = CLICK_THROUGH_HOLD.get();
         let temporary_passthrough = hold.hwnd == self.hwnd && (hold.key_down || hold.active)
-            && ClickThroughHold::sync(hold.key_down && unsafe { GetAsyncKeyState(i32::from(hold.key.virtual_key())) < 0 }, any_mouse_button_down());
+            && ClickThroughHold::sync(hold.key_down && hold.key.is_some_and(|key| unsafe {
+                GetAsyncKeyState(i32::from(key.virtual_key())) < 0
+            }), any_mouse_button_down());
         let button_down=unsafe{GetAsyncKeyState(VK_LBUTTON.0 as i32)<0 || GetAsyncKeyState(VK_RBUTTON.0 as i32)<0};
         let zone=file_drop_zone.filter(|_| !temporary_passthrough).map(|(x,y,w,h)|(px(x),px(y),px(x+w),px(y+h)));
         let canvas=self.canvas_rect();
@@ -2113,6 +2108,11 @@ mod tests {
                 });
                 let hit = || WindowFromPoint(POINT { x: 110, y: 90 });
                 assert_eq!(hit(), island);
+                click_through_key_changed(VK_LMENU.0.into(), true);
+                assert_eq!(hit(), island, "默认关闭时 Alt 不应改写点击目标");
+                click_through_key_changed(VK_LMENU.0.into(), false);
+                set_mouse_passthrough_key(Some(MousePassthroughKey::default()));
+                assert_eq!(hit(), island, "开启开关本身不应改写点击目标");
 
                 assert!(!ClickThroughHold::sync(true, true), "已经开始的岛仔拖动继续归岛仔");
                 assert_eq!(hit(), island);
@@ -2141,14 +2141,18 @@ mod tests {
                 let custom = MousePassthroughKey::parse("F9");
                 click_through_key_changed(VK_LMENU.0.into(), true);
                 assert_eq!(hit(), below);
-                set_mouse_passthrough_key(custom);
+                set_mouse_passthrough_key(Some(custom));
                 assert_eq!(hit(), island, "改键后旧键应立即解除穿透");
                 click_through_key_changed(VK_LMENU.0.into(), true);
                 assert_eq!(hit(), island);
                 click_through_key_changed(custom.virtual_key().into(), true);
                 assert_eq!(hit(), below);
-                click_through_key_changed(custom.virtual_key().into(), false);
-                assert_eq!(hit(), island);
+                set_mouse_passthrough_key(None);
+                assert_eq!(hit(), island, "关闭开关后应恢复岛仔命中");
+                click_through_key_changed(custom.virtual_key().into(), true);
+                assert_eq!(hit(), island, "关闭后自定义键也不能穿透");
+                set_mouse_passthrough_key(Some(custom));
+                assert_eq!(hit(), island, "重新开启后等待下一次按键");
 
                 let hold = CLICK_THROUGH_HOLD.get();
                 CLICK_THROUGH_HOLD.set(ClickThroughHold { passive: true, ..hold });

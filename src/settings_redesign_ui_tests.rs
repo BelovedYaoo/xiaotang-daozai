@@ -226,18 +226,18 @@ fn click_through_settings_can_toggle_interaction_and_save_the_key() {
     };
     let _ = frame(&mut h);
     let general = frame(&mut h);
-    assert!(!h.app.mouse_passthrough());
+    assert!(h.app.active_mouse_passthrough_key().is_none());
     let enabled = click(&mut h, toggle(&general));
-    assert!(h.app.mouse_passthrough());
+    assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
     let choices = click(&mut h, label(&enabled, "Alt"));
     let changed = click(&mut h, label(&choices, "Ctrl"));
-    assert_eq!(h.app.settings.mouse_passthrough_key.name(), "Ctrl");
+    assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Ctrl"));
 
     let restarted = App::new(&egui::Context::default(), Options { fetch_lyrics: false, pet_idle: 1e9 });
-    assert!(!restarted.mouse_passthrough());
+    assert!(restarted.active_mouse_passthrough_key().is_none());
     assert_eq!(restarted.settings.mouse_passthrough_key.name(), "Ctrl");
     let _ = click(&mut h, toggle(&changed));
-    assert!(!h.app.mouse_passthrough());
+    assert!(h.app.active_mouse_passthrough_key().is_none());
 }
 
 #[test]
