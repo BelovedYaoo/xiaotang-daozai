@@ -603,6 +603,12 @@ function refresh({settings}) {
 
 卡片最多等待 30 秒；取消按钮和 Esc 返回 cancel，超时返回 timeout。锁屏、隐私遮挡、插件不可用或旧输出失效时宿主直接丢弃请求，不运行插件回调。已有无 interaction 的动作保持原行为。面向旧版宿主的插件应使用原有动作或声明最低岛仔版本。相关 Schema 类型为 $defs.statusIslandInteraction 和 $defs.statusIslandInteractionOutcome。
 
+#### 本机动作代理
+
+Windows 状态页可同时声明 `source.read: loopback` 和 `source.write: loopback`。通过 `writeSources: [{key, path}]` 列出最多四个 POST 路径。路径使用同一个用户授权的 HTTP 回环主机和端口。授权界面展示读地址和写路径。可选的 `loopbackBearer: true` 要求用户填写配对凭据，宿主通过 Windows 凭据管理器保存并向 GET 和 POST 注入 Bearer 请求头。
+
+用户点击可产生一次 `{request:{key:"device",method:"POST",body:{enabled:true}}}`。宿主重新验证授权、所属页面和数据源，限制 JSON 对象为 8 KiB、响应为 64 KiB、超时 3 秒，每插件每分钟最多 10 次。连接禁用代理和重定向。宿主再次调用 `action`，在 `input.action.lastWrite` 提供 `{status,body}` 或 `{error}`。回执调用、定时刷新和事件均无法提交新请求。停用、撤权或离开页面会取消尚未送出的请求。
+
 #### 浏览器打开授权
 
 在 Windows 上，声明 `browser.open`（同时声明 `action`）后，状态页按钮、列表项和画布仍使用原有 `open` 字段，可指向用户保存的 HTTPS 网址。对于不在 `network.hosts` 内的链接，用户点击后岛仔会显示插件名称和实际目的地址；确认后才交给默认浏览器。限制为 HTTPS 域名、默认端口，不接受带账号密码、IP 字面量或本机地址的链接。已在清单白名单内的链接保持原行为。插件刷新和事件不会打开浏览器；此能力不增加联网取数权限。旧版本未支持时请继续提供复制网址，或为新版插件标明最低岛仔版本。

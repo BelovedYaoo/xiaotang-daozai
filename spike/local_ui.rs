@@ -48,6 +48,9 @@ struct SourceDialog {
     plugin: String,
     url: String,
     network: Option<source_https::Network>,
+    loopback_paths: Vec<source_write::WriteSource>,
+    loopback_bearer: bool,
+    loopback_token: String,
     secrets: BTreeMap<String, SecretInput>,
     error: String,
     result: Option<&'static str>,
@@ -1706,11 +1709,13 @@ impl LocalPlugins {
     #[cfg(windows)]
     fn open_source_dialog(&self, ui: &egui::Ui, id: &str) {
         let url = match self.source_grant(id) {
-            Some(SourceGrant::Loopback(url) | SourceGrant::Https { url }) => url.clone(),
+            Some(SourceGrant::Loopback(url) | SourceGrant::LoopbackActions { url, .. } | SourceGrant::Https { url }) => url.clone(),
             _ => self.records[id].network().and_then(|network| network.url.clone()).unwrap_or_default(),
         };
+        let manifest = &self.records[id].package.as_ref().unwrap().manifest;
         let mut dialog = SourceDialog {
             plugin: id.to_owned(), url, network: self.records[id].network().cloned(),
+            loopback_paths: manifest.write_sources.clone(), loopback_bearer: manifest.loopback_bearer, loopback_token: String::new(),
             secrets: BTreeMap::new(), error: String::new(), result: None,
         };
         dialog.load_secrets(self.source_grant(id).is_some());
@@ -1728,7 +1733,8 @@ impl LocalPlugins {
             ui.data_mut(|data| data.remove::<SourceDialog>(key));
             return;
         };
-        let name = &self.records[id].package.as_ref().unwrap().manifest.name;
+        let manifest = &self.records[id].package.as_ref().unwrap().manifest;
+        let name = &manifest.name;
         let grant = self.source_grant(id);
         let network = self.records[id].network().cloned();
         let same_scope = match (dialog.network.as_ref(), network.as_ref()) {
@@ -1736,7 +1742,7 @@ impl LocalPlugins {
             (None, None) => true,
             _ => false,
         };
-        if !same_scope {
+        if !same_scope || manifest.write_sources != dialog.loopback_paths || manifest.loopback_bearer != dialog.loopback_bearer {
             self.open_source_dialog(ui, id);
             return;
         }
@@ -1750,14 +1756,16 @@ impl LocalPlugins {
             .show(&ctx, |ui| {
                 ui.set_width(395.0);
                 settings_apply_style(ui);
-                let mut close = settings_modal_title(ui, crate::tr!("只读数据源", "Read-only data sources"));
+                let mut close = settings_modal_title(ui, if dialog.loopback_paths.is_empty() {
+                    crate::tr!("只读数据源", "Read-only data sources")
+                } else { crate::tr!("本机数据与操作", "Local data and actions") });
                 ui.add(egui::Label::new(name).truncate());
                 settings_hint(ui, crate::tr!("仅在插件和所属页面均开启时刷新。", "Refreshes while the plugin and its page are enabled."));
                 if let Some(grant) = grant {
                     ui.colored_label(ok_color(ui), egui::RichText::new(dialog.result.unwrap_or(crate::tr!("已授权", "Authorized"))).strong());
                     let target = match grant {
                         SourceGrant::File(path) => path.to_string_lossy(),
-                        SourceGrant::Loopback(url) | SourceGrant::Https { url } => url.as_str().into(),
+                        SourceGrant::Loopback(url) | SourceGrant::LoopbackActions { url, .. } | SourceGrant::Https { url } => url.as_str().into(),
                         SourceGrant::HttpsSources { hosts, .. } => hosts.join("、").into(),
                     };
                     ui.add(egui::Label::new(target.as_ref()).truncate()).on_hover_text(target.as_ref());
@@ -1773,9 +1781,22 @@ impl LocalPlugins {
                         ui.add(egui::TextEdit::singleline(&mut dialog.url)
                             .char_limit(2048).desired_width(385.0)
                             .hint_text("http://127.0.0.1:8080/status"));
-                        approve = ui.add_enabled(!dialog.url.trim().is_empty(),
-                            egui::Button::new(if grant.is_some() { crate::tr!("更新授权", "Update access") } else { crate::tr!("授权读取此地址", "Grant access to this address") })).clicked();
-                        settings_hint(ui, crate::tr!("仅向填写的本机地址发送 GET 请求。", "GET requests are sent only to the local address entered."));
+                        if dialog.loopback_paths.is_empty() {
+                            settings_hint(ui, crate::tr!("仅向填写的本机地址发送 GET 请求。", "GET requests are sent only to the local address entered."));
+                        } else {
+                            settings_hint(ui, crate::tr!("刷新读取上述地址。点击插件按钮时向同一主机和端口发送 POST。", "Refresh reads the address above. Plugin buttons POST to the same host and port."));
+                            for source in &dialog.loopback_paths { ui.label(format!("POST {}", source.path)); }
+                            if dialog.loopback_bearer {
+                                ui.add(egui::TextEdit::singleline(&mut dialog.loopback_token).password(true).char_limit(256).desired_width(385.0)
+                                    .hint_text(crate::tr!("配对凭据", "Pairing token")));
+                            }
+                        }
+                        let label = if grant.is_some() { crate::tr!("更新授权", "Update access") }
+                            else if dialog.loopback_paths.is_empty() { crate::tr!("授权读取此地址", "Grant access to this address") }
+                            else { crate::tr!("授权读取和本机动作", "Authorize reads and local actions") };
+                        approve = ui.add_enabled(!dialog.url.trim().is_empty()
+                            && (!dialog.loopback_bearer || source_write::valid_token(dialog.loopback_token.trim())),
+                            egui::Button::new(label)).clicked();
                     }
                     SourceKind::Https => {
                         let network = network.as_ref().unwrap();
@@ -1820,7 +1841,12 @@ impl LocalPlugins {
         } else if approve {
             Some(match &network {
                 Some(network) => network.grant(&dialog.url).map(Some).map_err(|err| err.to_string()),
-                None => source_read::grant_url(&dialog.url).map(Some),
+                None => source_read::grant_url(&dialog.url).map(|grant| Some(match grant {
+                    SourceGrant::Loopback(url) if !dialog.loopback_paths.is_empty() => SourceGrant::LoopbackActions {
+                        url, sources: dialog.loopback_paths.clone(), bearer: dialog.loopback_bearer,
+                    },
+                    other => other,
+                })),
             })
         } else if revoke {
             Some(Ok(None))
@@ -1833,6 +1859,10 @@ impl LocalPlugins {
             dialog.error = changed.and_then(|grant| {
                 if approve && kind == SourceKind::Https {
                     self.set_source_secrets(id, grant, dialog.changes())
+                } else if approve && dialog.loopback_bearer {
+                    self.set_source_secrets(id, grant, BTreeMap::from([(
+                        source_write::SECRET_SLOT.to_owned(), Some(dialog.loopback_token.trim().to_owned())
+                    )]))
                 } else {
                     self.set_source_grant(id, grant)
                 }.map_err(|err| err.to_string())
@@ -1841,6 +1871,7 @@ impl LocalPlugins {
                 if let Some(draft) = draft {
                     self.drafts.insert(id.clone(), draft);
                 }
+                dialog.loopback_token.clear();
                 dialog.load_secrets(!revoke);
                 dialog.result = Some(if revoke { crate::tr!("已撤销授权", "Access revoked") } else { crate::tr!("授权成功", "Access granted") });
                 if revoke {

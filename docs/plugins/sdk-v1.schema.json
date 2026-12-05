@@ -318,9 +318,17 @@
       "type": "integer",
       "minimum": 1
     },
+    "writeSources": {
+      "type": "array", "minItems": 1, "maxItems": 4,
+      "items": {"type": "object", "required": ["key", "path"], "additionalProperties": false,
+        "properties": {"key": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{1,40}$"},
+          "path": {"type": "string", "maxLength": 128, "pattern": "^(/[a-zA-Z0-9_-]+)+$"}}}
+    },
+    "loopbackBearer": {"type": "boolean"},
     "permissions": {
       "type": "object",
       "properties": {
+        "source.write": {"const": "loopback"},
         "source.read": {
           "enum": ["file", "loopback", "https"],
           "description": "Windows 试用版 JS 插件的单一只读来源，由用户在安装后授权本地文件、本机 HTTP 或白名单内的 HTTPS 地址。"
@@ -1063,12 +1071,21 @@
   },
   "allOf": [
     {
+      "if": {"properties": {"permissions": {"required": ["source.write"]}}},
+      "then": {"required": ["writeSources"], "properties": {
+        "runtime": {"const": "js"}, "owner": {"const": "status"},
+        "capabilities": {"allOf": [{"contains": {"const": "status.page"}}, {"contains": {"const": "action"}}]},
+        "permissions": {"const": {"source.read": "loopback", "source.write": "loopback"}}
+      }},
+      "else": {"not": {"anyOf": [{"required": ["writeSources"]}, {"required": ["loopbackBearer"]}]}}
+    },
+    {
       "if": {
         "properties": {
           "runtime": {"const": "js"},
           "owner": {"const": "status"},
           "capabilities": {"contains": {"const": "timer"}},
-          "permissions": {"const": {"source.read": "loopback"}}
+          "permissions": {"required": ["source.read"], "properties": {"source.read": {"const": "loopback"}}}
         }
       },
       "else": {"properties": {"refreshSeconds": {"minimum": 60}}}
@@ -1387,7 +1404,7 @@
             "contains": {"const": "status.page"}
           },
           "permissions": {
-            "properties": {"source.read": {"enum": ["file", "loopback", "https"]}},
+            "properties": {"source.read": {"enum": ["file", "loopback", "https"]}, "source.write": {"const": "loopback"}},
             "additionalProperties": false
           }
         },
