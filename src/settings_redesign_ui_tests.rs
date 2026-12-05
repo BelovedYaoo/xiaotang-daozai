@@ -163,6 +163,83 @@ fn island_hidden_icons_button_opens_through_the_shared_action_and_reports_failur
     assert_eq!(OPENS.load(Ordering::SeqCst), 1);
 }
 
+#[cfg(windows)]
+#[test]
+fn click_through_settings_can_toggle_interaction_and_save_the_key() {
+    use crate::model::Settings;
+
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut h = H::new();
+    let path = crate::model::config_dir().join("settings.txt");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "pet=0\n").unwrap();
+    assert_eq!(Settings::load().mouse_passthrough_key.name(), "Alt");
+    std::fs::write(&path, "mouse_passthrough_key=unknown\n").unwrap();
+    assert_eq!(Settings::load().mouse_passthrough_key.name(), "Alt");
+
+    h.app.settings_tab = 0;
+    h.app.open_settings();
+    h.ctx.set_embed_viewports(false);
+    let output = std::sync::Arc::new(Mutex::new(None));
+    let capture = output.clone();
+    let events = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let input = events.clone();
+    egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+        let id = viewport.ids.this;
+        let raw = egui::RawInput {
+            viewport_id: id,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(600.0, 450.0))),
+            viewports: std::iter::once((id, egui::ViewportInfo::default())).collect(),
+            events: std::mem::take(&mut *input.lock().unwrap()),
+            ..Default::default()
+        };
+        *capture.lock().unwrap() = Some(ctx.run(raw, |ctx| (viewport.viewport_ui_cb)(ctx)));
+    });
+    let frame = |h: &mut H| {
+        let _ = h.ctx.run(Default::default(), |ctx| h.app.settings_ui(ctx, false));
+        output.lock().unwrap().take().unwrap()
+    };
+    let label = |frame: &egui::FullOutput, text: &str| {
+        frame.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == text
+                && shape.clip_rect.contains_rect(t.visual_bounding_rect()) => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        }).unwrap_or_else(|| panic!("通用设置里找不到 {text}"))
+    };
+    let click = |h: &mut H, pos| {
+        for pressed in [true, false] {
+            *events.lock().unwrap() = vec![egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }];
+            let _ = frame(h);
+        }
+        frame(h)
+    };
+    let toggle = |frame: &egui::FullOutput| {
+        let title = label(frame, crate::tr!("鼠标穿透", "Mouse click-through"));
+        frame.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r) if (r.rect.width() - crate::extras::SETTINGS_SWITCH_W).abs() < 0.5
+                && (r.rect.height() - 20.0).abs() < 0.5
+                && r.rect.center().x > title.x && (r.rect.center().y - title.y).abs() < 24.0
+                && shape.clip_rect.contains_rect(r.rect) => Some(r.rect.center()),
+            _ => None,
+        }).expect("鼠标穿透开关应出现在通用设置")
+    };
+    let _ = frame(&mut h);
+    let general = frame(&mut h);
+    assert!(h.app.active_mouse_passthrough_key().is_none());
+    let enabled = click(&mut h, toggle(&general));
+    assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
+    let choices = click(&mut h, label(&enabled, "Alt"));
+    let changed = click(&mut h, label(&choices, "Ctrl"));
+    assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Ctrl"));
+
+    let restarted = App::new(&egui::Context::default(), Options { fetch_lyrics: false, pet_idle: 1e9 });
+    assert!(restarted.active_mouse_passthrough_key().is_none());
+    assert_eq!(restarted.settings.mouse_passthrough_key.name(), "Ctrl");
+    let _ = click(&mut h, toggle(&changed));
+    assert!(h.app.active_mouse_passthrough_key().is_none());
+}
+
 #[test]
 fn interface_language_switches_and_survives_restart() {
     use crate::locale::Language;

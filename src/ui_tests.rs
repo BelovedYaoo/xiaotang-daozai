@@ -11935,6 +11935,26 @@ fn wide_resident_island_stays_inside_the_window_region_while_morphing() {
 }
 
 #[test]
+fn mouse_passthrough_enabled_keeps_hover_expansion_and_automatic_avoidance() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut h = H::new();
+    let center = Pos2::new(WIN_W / 2.0, 12.0);
+    assert!(h.app.active_mouse_passthrough_key().is_none());
+    h.app.mouse_passthrough_enabled = true;
+    assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
+
+    h.hover(center, 1.0);
+    assert!(h.app.progress() > 0.95, "启用鼠标穿透时，普通悬停仍能展开");
+    h.app.settings.browser_minimal = true;
+    h.browser_at_top = Some(true);
+    h.cursor = None;
+    for _ in 0..90 { h.frame(vec![]); }
+    assert!(h.app.effective_minimal());
+    h.hover(Pos2::new(center.x, 2.0), 0.6);
+    assert!(h.app.progress() > 0.95, "自动避让后仍可用悬停展开");
+}
+
+#[test]
 fn long_island_hover_keeps_open_at_the_original_edge() {
     use crate::{app::PERFORMANCE_PAGE, model::Dock, performance::{BarStyle, Metric}};
     let _guard=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());

@@ -2574,6 +2574,22 @@ impl App {
                                 crate::settings_window::hidden_icons_action(ui);
                             });
                         }
+                        #[cfg(windows)]
+                        settings_card(ui, |ui| {
+                            setting_row(ui, crate::tr!("鼠标穿透", "Mouse click-through"),
+                                crate::tr!("开启后，按住下方快捷键再点击，可操作岛仔下方的应用。", "Enable to hold the key below and click through to the app behind Daozai."),
+                                &mut self.mouse_passthrough_enabled);
+                            ui.separator();
+                            let key = &mut self.settings.mouse_passthrough_key;
+                            settings_control_row(ui, crate::tr!("鼠标穿透快捷键", "Click-through key"), 122.0, |ui| {
+                                egui::ComboBox::from_id_salt("mouse-passthrough-key").width(100.0)
+                                    .selected_text(key.name()).show_ui(ui, |ui| {
+                                        for &(name, choice) in crate::model::MousePassthroughKey::CHOICES {
+                                            ui.selectable_value(key, choice, name);
+                                        }
+                                    }).response
+                            });
+                        });
                         settings_label(ui,crate::tr!("设置页外观", "Settings Appearance"));
                         settings_card(ui,|ui|{
                             use crate::settings_theme::SettingsTheme;
