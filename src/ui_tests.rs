@@ -1524,7 +1524,7 @@ impl H {
     }
     fn frame_at_refresh(&mut self, events: Vec<egui::Event>, hz: f64) -> std::time::Duration {
         self.t += 1.0 / hz;
-        let mut raw = egui::RawInput {
+        let raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(crate::app::CANVAS_W, WIN_H))),
             time: Some(self.t),
             predicted_dt: (1.0 / hz) as f32,
@@ -1534,7 +1534,6 @@ impl H {
             focused: true,
             ..Default::default()
         };
-        self.app.filter_mouse_passthrough_input(&mut raw);
         let monitor = crate::display_layout::Bounds { left: 0, top: 0, right: 1920, bottom: 1080 };
         let activity = crate::display_layout::Fullscreen { monitor, game: self.fullscreen_game };
         let env = Env {
@@ -11936,85 +11935,23 @@ fn wide_resident_island_stays_inside_the_window_region_while_morphing() {
 }
 
 #[test]
-fn mouse_passthrough_collapses_and_restores_interaction_without_disabling_avoidance() {
+fn mouse_passthrough_enabled_keeps_hover_expansion_and_automatic_avoidance() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let mut h = H::new();
     let center = Pos2::new(WIN_W / 2.0, 12.0);
-    assert!(!h.app.mouse_passthrough());
-    h.hover(center, 1.0);
-    assert!(h.app.progress() > 0.95);
+    assert!(h.app.active_mouse_passthrough_key().is_none());
+    h.app.mouse_passthrough_enabled = true;
+    assert_eq!(h.app.active_mouse_passthrough_key().map(|key| key.name()), Some("Alt"));
 
-    h.app.toggle_mouse_passthrough();
+    h.hover(center, 1.0);
+    assert!(h.app.progress() > 0.95, "启用鼠标穿透时，普通悬停仍能展开");
     h.app.settings.browser_minimal = true;
-    h.hover(center, 1.0);
-    assert!(h.app.progress() < 0.05);
-    assert!(h.region.is_positive(), "收起后仍有可见区域");
-
-    let before = h.app.page();
-    h.wheel(-120.0);
-    h.dropped_files.push(egui::DroppedFile {
-        path: Some(std::path::PathBuf::from("mouse-passthrough-drop.txt")),
-        ..Default::default()
-    });
-    h.frame(vec![]);
-    assert_eq!(h.app.page(), before, "滚轮和文件拖放不切换岛内页面");
-
-    h.app.alert("穿透通知", "仅显示", crate::app::SHELF_PAGE, false);
-    h.hover(center, 0.6);
-    assert!(h.app.notice.as_ref().is_some_and(|notice| notice.title == "穿透通知"));
-    assert!(h.app.progress() < 0.05, "显示通知时仍保持收起");
-    h.app.notice = None;
-
     h.browser_at_top = Some(true);
-    h.hover(center, 1.0);
-    assert!(h.app.effective_minimal());
-    h.app.toggle_mouse_passthrough();
     h.cursor = None;
-    h.frame(vec![]);
-    assert!(h.app.effective_minimal(), "关闭穿透时保留自动避让");
-    h.browser_at_top = Some(false);
-    h.hover(center, 1.0);
-    assert!(h.app.progress() > 0.95, "离开避让应用后恢复悬停展开");
-}
-
-#[test]
-fn mouse_passthrough_filters_root_input_but_keeps_capture_and_settings_input() {
-    let mut h = H::new();
-    h.app.toggle_mouse_passthrough();
-    let point = Pos2::new(120.0, 12.0);
-    let mut input = egui::RawInput {
-        events: vec![
-            egui::Event::PointerMoved(point),
-            egui::Event::PointerButton {
-                pos: point,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: Default::default(),
-            },
-            egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: Vec2::new(0.0, 120.0),
-                modifiers: Default::default(),
-            },
-            egui::Event::Screenshot {
-                viewport_id: egui::ViewportId::ROOT,
-                user_data: Default::default(),
-                image: std::sync::Arc::new(egui::ColorImage::new([1, 1], egui::Color32::TRANSPARENT)),
-            },
-        ],
-        hovered_files: vec![egui::HoveredFile::default()],
-        dropped_files: vec![egui::DroppedFile::default()],
-        ..Default::default()
-    };
-    let mut settings = input.clone();
-    settings.viewport_id = egui::ViewportId::from_hash_of("mouse-passthrough-settings");
-    h.app.filter_mouse_passthrough_input(&mut settings);
-    assert_eq!(settings.events.len(), 4);
-    assert_eq!(settings.dropped_files.len(), 1);
-
-    h.app.filter_mouse_passthrough_input(&mut input);
-    assert!(matches!(&input.events[..], [egui::Event::Screenshot { .. }]));
-    assert!(input.hovered_files.is_empty());
-    assert!(input.dropped_files.is_empty());
+    for _ in 0..90 { h.frame(vec![]); }
+    assert!(h.app.effective_minimal());
+    h.hover(Pos2::new(center.x, 2.0), 0.6);
+    assert!(h.app.progress() > 0.95, "自动避让后仍可用悬停展开");
 }
 
 #[test]

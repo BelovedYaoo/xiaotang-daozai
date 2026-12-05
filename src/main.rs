@@ -312,7 +312,6 @@ impl Shell {
         #[cfg(windows)]
         let native = {
             let mut window = daozai::native::Window::new(cc);
-            daozai::native::set_mouse_passthrough_key(app.settings.mouse_passthrough_key);
             #[cfg(feature = "sdk-material")]
             let material_window = window.as_ref().and_then(daozai::native::Window::material_window).is_some();
             #[cfg(not(feature = "sdk-material"))]
@@ -529,8 +528,7 @@ impl Shell {
         let desktop_cursor=desktop_cursor();
         let cursor=desktop_cursor.map(|(x,y)|Pos2::new(x as f32/ppp-origin.x,y as f32/ppp-origin.y));
         #[cfg(windows)]
-        let cursor = cursor.filter(|_| !self.app.mouse_passthrough()
-            && !self.native.as_ref().is_some_and(|w| w.holding_through_strip()));
+        let cursor = cursor.filter(|_| !self.native.as_ref().is_some_and(|w| w.holding_through_strip()));
         // 所在屏幕换算到窗口逻辑坐标，供通知详情等浮层避开屏幕边缘。
         #[cfg(windows)]
         let screen=self.placed_bounds.map(|b|{
@@ -566,10 +564,10 @@ impl Shell {
                 #[cfg(not(windows))] {None}
             },
             cancel_position_drag:{
-                #[cfg(windows)] {self.app.dragging_position() && (self.app.mouse_passthrough() || unsafe {
+                #[cfg(windows)] {self.app.dragging_position() && unsafe {
                     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState,VK_ESCAPE};
                     GetAsyncKeyState(VK_ESCAPE.0 as i32)<0
-                })}
+                }}
                 #[cfg(not(windows))] {false}
             },
             idle_seconds: {
@@ -615,7 +613,6 @@ impl eframe::App for Shell {
     fn raw_input_hook(&mut self, ctx:&egui::Context, input:&mut egui::RawInput) {
         if input.viewport_id != egui::ViewportId::ROOT {return;}
         self.poll_tray();
-        self.app.filter_mouse_passthrough_input(input);
         input.predicted_dt=self.interaction_interval.as_secs_f32();
         if self.native.is_none() {return;}
         let size=if self.app.settings.dock.is_side() {
@@ -1101,7 +1098,7 @@ impl eframe::App for Shell {
             let r = |r: egui::Rect| (r.left(), r.top(), r.width(), r.height());
             // 保留主窗口的事件循环，避免全屏隐藏后设置窗口无法关闭或重新打开。
             let region=if self.hidden {(0.0,0.0,0.0,0.0)} else {r(out.region)};
-            let interactive = !self.hidden && !self.app.mouse_passthrough();
+            let interactive = !self.hidden;
             let hit=if !interactive || out.click_through && out.notice_hit.is_none() {(0.0,0.0,0.0,0.0)} else {r(out.hit)};
             let ppp=ctx.pixels_per_point();
             let glass=if self.hidden {None}else{out.glass.as_deref()};
@@ -1326,22 +1323,9 @@ impl eframe::App for Shell {
         };
         #[cfg(not(windows))] let autostart = daozai::model::AutostartState::Off;
         let settings_start=Instant::now();
-        #[cfg(windows)]
-        let was_passthrough = self.app.mouse_passthrough();
         self.app.settings_ui(ctx, autostart);
         #[cfg(windows)]
-        {
-            daozai::native::set_mouse_passthrough_key(self.app.settings.mouse_passthrough_key);
-            if was_passthrough != self.app.mouse_passthrough() {
-                if self.app.mouse_passthrough() {
-                    ctx.input_mut(|state| state.pointer = Default::default());
-                    if let Some(native) = &mut self.native {
-                        native.release_pointer_input();
-                    }
-                }
-                ctx.request_repaint_of(egui::ViewportId::ROOT);
-            }
-        }
+        daozai::native::set_mouse_passthrough_key(self.app.active_mouse_passthrough_key());
         let settings_cost=settings_start.elapsed();
         #[cfg(windows)]
         if Self::sync_capture_exclusion(&mut self.app, self.native.as_mut()) {
