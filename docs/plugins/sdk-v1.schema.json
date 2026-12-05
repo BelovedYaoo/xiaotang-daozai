@@ -975,7 +975,8 @@
             "opacity": {"$ref": "#/$defs/canvasNumber", "minimum": 0, "maximum": 1},
             "lift": {"$ref": "#/$defs/canvasNumber"},
             "fill": {"$ref": "#/$defs/canvasColor"},
-            "hint": {"type": "string", "minLength": 1, "maxLength": 40}
+            "hint": {"type": "string", "minLength": 1, "maxLength": 40},
+            "details": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"type": "string", "minLength": 1, "maxLength": 96}}
           }
         },
         "scroll": {

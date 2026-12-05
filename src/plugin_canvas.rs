@@ -896,6 +896,11 @@ impl Budget<'_> {
             if let Some(fill) = &hover.fill {
                 self.color(fill)?;
             }
+            if !hover.details.is_empty() && (hover.hint.is_some() || raw.hit.is_none() || hover.details.len() > 10
+                || hover.details.iter().any(|line| !crate::plugin_status::valid_text(line, 96)))
+            {
+                return Err("画布悬停详情需要可聚焦的点击区域及 1 至 10 行有效文字".into());
+            }
             if let Some(hint) = &hover.hint {
                 if !crate::plugin_status::valid_text(hint, 40) {
                     return Err("画布悬停提示需要 1 至 40 字的单行文字".into());
