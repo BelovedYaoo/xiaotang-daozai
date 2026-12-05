@@ -294,7 +294,6 @@ impl Shell {
         media_enabled.store(app.settings.visible_pages[0],std::sync::atomic::Ordering::Relaxed);
         #[cfg(windows)]
         let tray = if profiling_island(){None}else{app.start_tray(daozai::tray::State {
-            mouse_passthrough: app.mouse_passthrough(),
             pet: app.settings.pet,
             minimal: app.settings.minimal,
         })};
@@ -313,6 +312,7 @@ impl Shell {
         #[cfg(windows)]
         let native = {
             let mut window = daozai::native::Window::new(cc);
+            daozai::native::set_mouse_passthrough_key(app.settings.mouse_passthrough_key);
             #[cfg(feature = "sdk-material")]
             let material_window = window.as_ref().and_then(daozai::native::Window::material_window).is_some();
             #[cfg(not(feature = "sdk-material"))]
@@ -459,7 +459,6 @@ impl Shell {
                     self.app.set_minimal(!self.app.settings.minimal);
                     self.app.say(if self.app.settings.minimal { daozai::tr!("极简刘海已打开", "Minimal notch enabled") } else { daozai::tr!("极简刘海已关闭", "Minimal notch disabled") });
                 }
-                Event::ToggleMousePassthrough => self.app.toggle_mouse_passthrough(),
                 Event::SetAutostart(on) => self.set_autostart(on),
             }
         }
@@ -467,7 +466,6 @@ impl Shell {
             t.sync(tray::State {
                 pet: self.app.settings.pet,
                 minimal: self.app.settings.minimal,
-                mouse_passthrough: self.app.mouse_passthrough(),
             });
         }
     }
@@ -616,15 +614,8 @@ impl eframe::App for Shell {
     #[cfg(windows)]
     fn raw_input_hook(&mut self, ctx:&egui::Context, input:&mut egui::RawInput) {
         if input.viewport_id != egui::ViewportId::ROOT {return;}
-        let was_passthrough = self.app.mouse_passthrough();
         self.poll_tray();
         self.app.filter_mouse_passthrough_input(input);
-        if !was_passthrough && self.app.mouse_passthrough() {
-            ctx.input_mut(|state| state.pointer = Default::default());
-            if let Some(native) = &mut self.native {
-                native.release_pointer_input();
-            }
-        }
         input.predicted_dt=self.interaction_interval.as_secs_f32();
         if self.native.is_none() {return;}
         let size=if self.app.settings.dock.is_side() {
@@ -1335,7 +1326,22 @@ impl eframe::App for Shell {
         };
         #[cfg(not(windows))] let autostart = daozai::model::AutostartState::Off;
         let settings_start=Instant::now();
+        #[cfg(windows)]
+        let was_passthrough = self.app.mouse_passthrough();
         self.app.settings_ui(ctx, autostart);
+        #[cfg(windows)]
+        {
+            daozai::native::set_mouse_passthrough_key(self.app.settings.mouse_passthrough_key);
+            if was_passthrough != self.app.mouse_passthrough() {
+                if self.app.mouse_passthrough() {
+                    ctx.input_mut(|state| state.pointer = Default::default());
+                    if let Some(native) = &mut self.native {
+                        native.release_pointer_input();
+                    }
+                }
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+            }
+        }
         let settings_cost=settings_start.elapsed();
         #[cfg(windows)]
         if Self::sync_capture_exclusion(&mut self.app, self.native.as_mut()) {

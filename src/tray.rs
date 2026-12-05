@@ -49,7 +49,6 @@ const CMD_MASCOT: u32 = 3;
 const CMD_ABOUT: u32 = 4;
 const CMD_MINIMAL: u32 = 5;
 const CMD_SETTINGS:u32=6;
-const CMD_MOUSE_PASSTHROUGH: u32 = 7;
 const TIMER_MENU: usize = 12;
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
@@ -63,12 +62,11 @@ const MUTEX_NAME: PCWSTR = w!("Local\\Daozai.SingleInstance");
 pub struct State {
     pub pet: bool,
     pub minimal: bool,
-    pub mouse_passthrough: bool,
 }
 
 /// 菜单顺序由项 ID 确定，显示文案跟随界面语言。
-fn labels() -> [&'static str; 7] {
-    [crate::tr!("开机启动", "Launch at startup"), crate::tr!("吉祥物", "Mascot"), crate::tr!("极简刘海", "Minimal notch"), crate::tr!("关于岛仔", "About Daozai"), crate::tr!("退出", "Quit"), crate::tr!("设置…", "Settings…"), crate::tr!("鼠标穿透", "Mouse click-through")]
+fn labels() -> [&'static str; 6] {
+    [crate::tr!("开机启动", "Launch at startup"), crate::tr!("吉祥物", "Mascot"), crate::tr!("极简刘海", "Minimal notch"), crate::tr!("关于岛仔", "About Daozai"), crate::tr!("退出", "Quit"), crate::tr!("设置…", "Settings…")]
 }
 
 struct Ctx {
@@ -93,7 +91,6 @@ pub enum Event {
     OpenSettings,
     OpenCalendar,
     ToggleMinimal,
-    ToggleMousePassthrough,
     SetAutostart(bool),
 }
 
@@ -205,7 +202,6 @@ fn popup_menu(state: State, autostart: AutostartState) -> windows::core::Result<
         append(check(autostart == AutostartState::On), CMD_START, PCWSTR(wide[0].as_ptr()));
         append(check(state.pet), CMD_MASCOT, PCWSTR(wide[1].as_ptr()));
         append(check(state.minimal), CMD_MINIMAL, PCWSTR(wide[2].as_ptr()));
-        append(check(state.mouse_passthrough), CMD_MOUSE_PASSTHROUGH, PCWSTR(wide[6].as_ptr()));
         append(MF_SEPARATOR, 0, PCWSTR::null());
         append(MF_STRING, CMD_SETTINGS, PCWSTR(wide[5].as_ptr()));
         append(MF_STRING, CMD_ABOUT, PCWSTR(wide[3].as_ptr()));
@@ -276,7 +272,6 @@ fn menu_event(command: u32, autostart: AutostartState) -> Option<Event> {
         CMD_START => Event::SetAutostart(autostart != AutostartState::On),
         CMD_MASCOT => Event::TogglePet,
         CMD_MINIMAL => Event::ToggleMinimal,
-        CMD_MOUSE_PASSTHROUGH => Event::ToggleMousePassthrough,
         CMD_SETTINGS => Event::OpenSettings,
         _ => return None,
     })
@@ -730,17 +725,17 @@ mod tests {
     #[test]
     fn menu_order_checks_and_separator() {
         for (state, autostart, want) in [
-            (State::default(), AutostartState::Off, [false, false, false, false]),
-            (State { pet: true, ..Default::default() }, AutostartState::On, [true, true, false, false]),
-            (State { minimal: true, mouse_passthrough: true, ..Default::default() }, AutostartState::Off, [false, false, true, true]),
+            (State::default(), AutostartState::Off, [false, false, false]),
+            (State { pet: true, ..Default::default() }, AutostartState::On, [true, true, false]),
+            (State { minimal: true, ..Default::default() }, AutostartState::Off, [false, false, true]),
         ] {
             let menu = popup_menu(state, autostart).expect("创建菜单");
             let items = menu_items(menu);
-            assert_eq!(items.len(), 8, "7 项 + 1 分隔线");
-            assert!(items[4].2, "第 5 项是分隔线");
+            assert_eq!(items.len(), 7, "6 项 + 1 分隔线");
+            assert!(items[3].2, "第 4 项是分隔线");
             let texts: Vec<_> = items.iter().filter(|i| !i.2).map(|i| i.0.as_str()).collect();
-            assert_eq!(texts, ["开机启动", "吉祥物", "极简刘海", "鼠标穿透", "设置…", "关于岛仔", "退出"]);
-            assert_eq!([items[0].1, items[1].1, items[2].1, items[3].1], want, "勾选态应与状态一致");
+            assert_eq!(texts, ["开机启动", "吉祥物", "极简刘海", "设置…", "关于岛仔", "退出"]);
+            assert_eq!([items[0].1, items[1].1, items[2].1], want, "勾选态应与状态一致");
             unsafe {
                 let _ = DestroyMenu(menu);
             }
@@ -752,29 +747,21 @@ mod tests {
     }
 
     #[test]
-    fn mouse_passthrough_tray_item_can_restore_interaction_and_open_settings() {
-        for mouse_passthrough in [false, true] {
-            let menu = popup_menu(State { mouse_passthrough, ..Default::default() }, AutostartState::Off).unwrap();
-            let items = menu_items(menu);
-            let passthrough = items.iter().position(|item| item.0 == "鼠标穿透").unwrap();
-            let settings = items.iter().position(|item| item.0 == "设置…").unwrap();
-            let command = unsafe { GetMenuItemID(menu, passthrough as i32) };
-            let settings_command = unsafe { GetMenuItemID(menu, settings as i32) };
-            unsafe { let _ = DestroyMenu(menu); }
-
-            assert_eq!(items[passthrough].1, mouse_passthrough);
-            assert_eq!(menu_event(command, AutostartState::Off), Some(Event::ToggleMousePassthrough));
-            assert_eq!(menu_event(settings_command, AutostartState::Off), Some(Event::OpenSettings));
-        }
+    fn tray_menu_still_opens_settings() {
+        let menu = popup_menu(State::default(), AutostartState::Off).unwrap();
+        let settings = menu_items(menu).iter().position(|item| item.0 == "设置…").unwrap();
+        let command = unsafe { GetMenuItemID(menu, settings as i32) };
+        unsafe { let _ = DestroyMenu(menu); }
+        assert_eq!(menu_event(command, AutostartState::Off), Some(Event::OpenSettings));
     }
 
     #[test]
     fn labels_follow_the_interface_language() {
-        assert_eq!(labels(), ["开机启动", "吉祥物", "极简刘海", "关于岛仔", "退出", "设置…", "鼠标穿透"]);
+        assert_eq!(labels(), ["开机启动", "吉祥物", "极简刘海", "关于岛仔", "退出", "设置…"]);
         crate::locale::set(crate::locale::Language::English);
         let english = labels();
         crate::locale::set(crate::locale::Language::Chinese);
-        assert_eq!(english, ["Launch at startup", "Mascot", "Minimal notch", "About Daozai", "Quit", "Settings…", "Mouse click-through"]);
+        assert_eq!(english, ["Launch at startup", "Mascot", "Minimal notch", "About Daozai", "Quit", "Settings…"]);
     }
 
     #[test]

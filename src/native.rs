@@ -13,13 +13,14 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use crate::model::MousePassthroughKey;
 use crate::poll_clock::PollClock;
 use crate::window_bounds::{preserve_overlap, WindowBounds};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreatePolygonRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HRGN, RGN_OR, WINDING};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_LBUTTON, VK_RBUTTON};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, ReleaseCapture, VK_CONTROL, VK_LBUTTON, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -63,8 +64,113 @@ static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
 // 前台事件在安装钩子的 UI 线程上派发。
 thread_local! {
     static FG_CONTEXT: std::cell::RefCell<Option<eframe::egui::Context>> = const { std::cell::RefCell::new(None) };
+    static CLICK_THROUGH_HOLD: std::cell::Cell<ClickThroughHold> = std::cell::Cell::new(ClickThroughHold::default());
     static PAGE_WHEEL_TARGET: std::cell::Cell<Option<(HWND,RECT)>> = const { std::cell::Cell::new(None) };
     static RESIZING_CROP: std::cell::Cell<Option<(HWND,bool)>> = const { std::cell::Cell::new(None) };
+}
+
+#[derive(Clone, Copy, Default)]
+struct ClickThroughHold {
+    hwnd: HWND,
+    backdrop: Option<HWND>,
+    passive: bool,
+    key: MousePassthroughKey,
+    key_down: bool,
+    active: bool,
+}
+
+impl ClickThroughHold {
+    fn sync(key_down: bool, button_down: bool) -> bool {
+        let mut hold = CLICK_THROUGH_HOLD.get();
+        if hold.hwnd.0.is_null() { return false; }
+
+        // 一次鼠标操作从按下到松开都应交给同一个窗口。
+        let active = if button_down { hold.active } else { key_down };
+        let changed = active != hold.active;
+        hold.key_down = key_down;
+        hold.active = active;
+        CLICK_THROUGH_HOLD.set(hold);
+
+        if changed {
+            unsafe {
+                // 分层显示和裁剪过渡会把承载窗口的 alpha 设为 1，临时穿透要保留它。
+                let mut alpha = 255;
+                let keep_layered = GetLayeredWindowAttributes(hold.hwnd, None, Some(&mut alpha), None).is_ok()
+                    && alpha == crate::layered::OWNER_ALPHA;
+                set_mouse_passthrough_style(hold.hwnd, hold.passive || active, keep_layered);
+                if active {
+                    PAGE_WHEEL_TARGET.set(None);
+                    if GetCapture() == hold.hwnd {
+                        let _ = ReleaseCapture();
+                    }
+                    if let Some(backdrop) = hold.backdrop {
+                        let _ = ShowWindow(backdrop, SW_HIDE);
+                    }
+                }
+            }
+        }
+        active
+    }
+}
+
+fn any_mouse_button_down() -> bool {
+    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2].iter()
+        .any(|key| unsafe { GetAsyncKeyState(key.0 as i32) < 0 })
+}
+
+fn held_after_key_event(key: MousePassthroughKey, code: u32, down: bool, is_down: impl Fn(u16) -> bool) -> Option<bool> {
+    let key = key.virtual_key();
+    if code == u32::from(key) { return Some(down); }
+    let [left, right] = match key {
+        key if key == VK_MENU.0 => [VK_LMENU.0, VK_RMENU.0],
+        key if key == VK_CONTROL.0 => [VK_LCONTROL.0, VK_RCONTROL.0],
+        key if key == VK_SHIFT.0 => [VK_LSHIFT.0, VK_RSHIFT.0],
+        _ => return None,
+    };
+    // 钩子收到事件时，这个键的异步状态还没更新。只查询另一侧按键。
+    if code == u32::from(left) { Some(down || is_down(right)) }
+    else if code == u32::from(right) { Some(down || is_down(left)) }
+    else { None }
+}
+
+pub(crate) fn click_through_key_changed(code: u32, down: bool) {
+    let key = CLICK_THROUGH_HOLD.get().key;
+    if let Some(held) = held_after_key_event(key, code, down, |key| unsafe { GetAsyncKeyState(i32::from(key)) < 0 }) {
+        update_click_through_key(held);
+    }
+}
+
+pub fn set_mouse_passthrough_key(key: MousePassthroughKey) {
+    let hold = CLICK_THROUGH_HOLD.get();
+    if hold.key == key { return; }
+    CLICK_THROUGH_HOLD.set(ClickThroughHold { key, ..hold });
+    update_click_through_key(false);
+}
+
+fn update_click_through_key(down: bool) {
+    let hold = CLICK_THROUGH_HOLD.get();
+    if hold.hwnd.0.is_null() || hold.key_down == down { return; }
+    ClickThroughHold::sync(down, any_mouse_button_down());
+    FG_CONTEXT.with_borrow(|context| {
+        if let Some(context) = context {
+            context.request_repaint_of(eframe::egui::ViewportId::ROOT);
+        }
+    });
+}
+
+unsafe fn set_mouse_passthrough_style(hwnd: HWND, passive: bool, keep_layered: bool) {
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    let transparent = WS_EX_TRANSPARENT.0 as isize;
+    let layered = WS_EX_LAYERED.0 as isize;
+    if passive && (ex & (transparent | layered)) != (transparent | layered) {
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | transparent | layered);
+        if !keep_layered {
+            let _ = SetLayeredWindowAttributes(hwnd, windows::Win32::Foundation::COLORREF(0), 255, LWA_ALPHA);
+        }
+    } else if !passive && ex & transparent != 0 {
+        let remove = if keep_layered { transparent } else { transparent | layered };
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !remove);
+    }
 }
 
 // 仅在切页把鼠标留在岛外时接续垂直滚轮。点击、横滚和移出都会立即交还下层窗口。
@@ -683,6 +789,7 @@ impl Window {
 
     pub fn set_page_scroll_area(&mut self,area:Option<eframe::egui::Rect>,ppp:f32) {
         unsafe {
+            let area = area.filter(|_| !CLICK_THROUGH_HOLD.get().active);
             if let Some((r,window))=area.zip(self.canvas_rect()) {
                 let x=|v:f32|window.left+(v*ppp).round() as i32;
                 let y=|v:f32|window.top+(v*ppp).round() as i32;
@@ -752,7 +859,8 @@ impl Window {
                 WINEVENT_OUTOFCONTEXT,
             )
         };
-        if !hook.is_invalid(){FG_CONTEXT.set(Some(cc.egui_ctx.clone()));}
+        FG_CONTEXT.set(Some(cc.egui_ctx.clone()));
+        CLICK_THROUGH_HOLD.set(ClickThroughHold { hwnd, ..Default::default() });
         // 区域用哨兵值：首帧（包括启动即隐藏的空区域）也必须真正调用 SetWindowRgn，
         // 否则整块透明画布会挡住下层程序的点击。
         let backend=cc.wgpu_render_state.as_ref().map(|state|state.adapter.get_info().backend);
@@ -1150,8 +1258,11 @@ impl Window {
         let px = |v: f32| (v * ppp).round() as i32;
         let r = (px(region.0), px(region.1), px(region.0 + region.2), px(region.1 + region.3));
         // 仅在拖动进入感应区后扩大 OLE 接收区域，避免普通点击改变透明窗口裁剪。
+        let hold = CLICK_THROUGH_HOLD.get();
+        let temporary_passthrough = hold.hwnd == self.hwnd && (hold.key_down || hold.active)
+            && ClickThroughHold::sync(hold.key_down && unsafe { GetAsyncKeyState(i32::from(hold.key.virtual_key())) < 0 }, any_mouse_button_down());
         let button_down=unsafe{GetAsyncKeyState(VK_LBUTTON.0 as i32)<0 || GetAsyncKeyState(VK_RBUTTON.0 as i32)<0};
-        let zone=file_drop_zone.map(|(x,y,w,h)|(px(x),px(y),px(x+w),px(y+h)));
+        let zone=file_drop_zone.filter(|_| !temporary_passthrough).map(|(x,y,w,h)|(px(x),px(y),px(x+w),px(y+h)));
         let canvas=self.canvas_rect();
         let mut cursor=POINT::default();
         let cursor=canvas.filter(|_|unsafe{GetCursorPos(&mut cursor).is_ok()}).map(|r|(cursor.x-r.left,cursor.y-r.top));
@@ -1225,7 +1336,7 @@ impl Window {
         // 分层窗口显示的是带真实透明通道的画面时，系统模糊同样能透出来（模糊底板紧贴在岛仔窗口下方，
         // 分层显示窗口在上方）；只有轮廓裁剪或按轮廓补 alpha（内部不透明）时才关掉模糊。
         let layered_alpha=matches!(self.layering,Layering::Active(_)) && !self.outline.active;
-        match glass.filter(|g|blur && !passive && !g.is_empty() && !self.blur_unavailable && self.crop.applied.is_none() && (!self.opaque_surface || layered_alpha) && compositor_blur_allowed()) {
+        match glass.filter(|g|blur && !passive && !temporary_passthrough && !g.is_empty() && !self.blur_unavailable && self.crop.applied.is_none() && (!self.opaque_surface || layered_alpha) && compositor_blur_allowed()) {
             Some(shapes) => {
                 if self.backdrop.is_none() {
                     match crate::composition::Backdrop::new() {
@@ -1300,20 +1411,25 @@ impl Window {
         let raise=expanded && !self.expanded;
         unsafe { apply_style(self.hwnd, editing, raise) };
         if let Layering::Active(layered)=&mut self.layering {layered.sync(self.hwnd,raise);}
-        unsafe {
-            let ex=GetWindowLongPtrW(self.hwnd,GWL_EXSTYLE);
-            let transparent=WS_EX_TRANSPARENT.0 as isize;
-            let layered=WS_EX_LAYERED.0 as isize;
-            if passive && (ex & (transparent|layered)) != (transparent|layered) {
-                SetWindowLongPtrW(self.hwnd,GWL_EXSTYLE,ex|transparent|layered);
-                if !self.crop.bridge_visible && !matches!(self.layering,Layering::Active(_)) {
-                    let _=SetLayeredWindowAttributes(self.hwnd,windows::Win32::Foundation::COLORREF(0),255,LWA_ALPHA);
-                }
-            } else if !passive && ex & transparent != 0 {
-                let remove=if self.crop.bridge_visible || matches!(self.layering,Layering::Active(_)){transparent}else{transparent|layered};
-                SetWindowLongPtrW(self.hwnd,GWL_EXSTYLE,ex & !remove);
+        let keep_layered = self.crop.bridge_visible || matches!(self.layering, Layering::Active(_));
+        let hold = CLICK_THROUGH_HOLD.get();
+        if hold.hwnd == self.hwnd {
+            CLICK_THROUGH_HOLD.set(ClickThroughHold {
+                backdrop: self.backdrop.as_ref().map(crate::composition::Backdrop::hwnd),
+                passive,
+                ..hold
+            });
+            if hold.active && self.blur {
+                if let Some(backdrop) = &mut self.backdrop { backdrop.hide(); }
+                self.blur = false;
+            }
+            if hold.key_down || hold.active {
+                let interval = Duration::from_millis(if hold.key_down == hold.active { 80 } else { 16 });
+                wait = Some(wait.map_or(interval, |delay| delay.min(interval)));
             }
         }
+        let hold = CLICK_THROUGH_HOLD.get();
+        unsafe { set_mouse_passthrough_style(self.hwnd, passive || hold.hwnd == self.hwnd && hold.active, keep_layered); }
         self.expanded = expanded;
         timings.style=stage_elapsed();
         (wait,timings)
@@ -1323,11 +1439,14 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         self.set_page_scroll_area(None,1.0);
+        if CLICK_THROUGH_HOLD.get().hwnd == self.hwnd {
+            CLICK_THROUGH_HOLD.set(ClickThroughHold::default());
+            FG_CONTEXT.set(None);
+        }
         unsafe {
             let _ = RemoveWindowSubclass(self.hwnd, Some(subclass), SUBCLASS_ID);
             if !self.hook.is_invalid() {
                 let _ = UnhookWinEvent(self.hook);
-                FG_CONTEXT.set(None);
             }
         }
     }
@@ -1948,6 +2067,101 @@ mod tests {
                 assert!(display_stayed_visible, "穿透时分层画面仍应可见");
                 assert_eq!((center,margin),(tab.0 as usize,tab.0 as usize),"开启穿透后下方窗口应获得命中");
                 assert_eq!(panel,island.0 as usize,"展开后面板应恢复命中");
+            }
+        }
+    }
+
+    #[test]
+    fn hold_click_through_uses_the_new_key_event_and_keeps_the_other_alt_key_held() {
+        let key = MousePassthroughKey::default();
+        let left = VK_LMENU.0;
+        let right = VK_RMENU.0;
+        assert_eq!(held_after_key_event(key, left.into(), true, |_| false), Some(true));
+        assert_eq!(held_after_key_event(key, right.into(), false, |key| key == left), Some(true));
+        assert_eq!(held_after_key_event(key, left.into(), false, |key| key == left), Some(false));
+        assert_eq!(held_after_key_event(key, u32::from(b'A'), true, |_| true), None);
+    }
+
+    #[test]
+    fn hold_click_through_keeps_native_hit_ownership_until_mouse_up() {
+        let _guard = NATIVE_STATE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+        unsafe {
+            let create = || CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                windows::core::w!("BUTTON"), None, WS_POPUP | WS_VISIBLE,
+                80, 80, 80, 32, None, None, None, None).unwrap();
+            let external = std::env::var("DAOZAI_HOLD_TEST_UNDERLAY_PID").ok().map(|pid| {
+                let below = FindWindowW(windows::core::w!("BUTTON"), windows::core::w!("DaozaiHoldTestUnderlay")).unwrap();
+                let mut owner = 0;
+                GetWindowThreadProcessId(below, Some(&mut owner));
+                assert_eq!(owner, pid.parse::<u32>().unwrap());
+                assert_ne!(owner, GetCurrentProcessId());
+                below
+            });
+            for layered in [false, true] {
+                let below = external.unwrap_or_else(create);
+                let backdrop = create();
+                let island = create();
+                let mut display = layered.then(|| {
+                    let mut layer = crate::layered::Layered::new().unwrap();
+                    assert!(layer.present(island, [80, 32], &vec![255; 80 * 32 * 4]).unwrap());
+                    layer
+                });
+                CLICK_THROUGH_HOLD.set(ClickThroughHold {
+                    hwnd: island,
+                    backdrop: Some(backdrop),
+                    ..Default::default()
+                });
+                let hit = || WindowFromPoint(POINT { x: 110, y: 90 });
+                assert_eq!(hit(), island);
+
+                assert!(!ClickThroughHold::sync(true, true), "已经开始的岛仔拖动继续归岛仔");
+                assert_eq!(hit(), island);
+                ClickThroughHold::sync(false, false);
+                PAGE_WHEEL_TARGET.set(Some((island, RECT::default())));
+                click_through_key_changed(VK_LMENU.0.into(), true);
+                assert_eq!(hit(), below, "Alt 生效应早于下一次窗口更新");
+                assert!(!IsWindowVisible(backdrop).as_bool());
+                assert!(PAGE_WHEEL_TARGET.get().is_none());
+                assert!(display.as_ref().is_none_or(|layer| IsWindowVisible(layer.display()).as_bool()));
+
+                assert!(ClickThroughHold::sync(false, true), "先松 Alt 时，底层仍应收到鼠标松开");
+                assert_eq!(hit(), below);
+                assert!(!ClickThroughHold::sync(false, false));
+                assert_eq!(hit(), island);
+
+                let mut alpha = 0;
+                let alpha_result = GetLayeredWindowAttributes(island, None, Some(&mut alpha), None);
+                if layered {
+                    assert!(alpha_result.is_ok());
+                    assert_eq!(alpha, crate::layered::OWNER_ALPHA);
+                } else {
+                    assert_eq!(GetWindowLongPtrW(island, GWL_EXSTYLE) & WS_EX_LAYERED.0 as isize, 0);
+                }
+
+                let custom = MousePassthroughKey::parse("F9");
+                click_through_key_changed(VK_LMENU.0.into(), true);
+                assert_eq!(hit(), below);
+                set_mouse_passthrough_key(custom);
+                assert_eq!(hit(), island, "改键后旧键应立即解除穿透");
+                click_through_key_changed(VK_LMENU.0.into(), true);
+                assert_eq!(hit(), island);
+                click_through_key_changed(custom.virtual_key().into(), true);
+                assert_eq!(hit(), below);
+                click_through_key_changed(custom.virtual_key().into(), false);
+                assert_eq!(hit(), island);
+
+                let hold = CLICK_THROUGH_HOLD.get();
+                CLICK_THROUGH_HOLD.set(ClickThroughHold { passive: true, ..hold });
+                set_mouse_passthrough_style(island, true, layered);
+                click_through_key_changed(custom.virtual_key().into(), true);
+                click_through_key_changed(custom.virtual_key().into(), false);
+                assert_eq!(hit(), below, "快捷键松开时应保留原有的穿透状态");
+
+                CLICK_THROUGH_HOLD.set(ClickThroughHold::default());
+                if let Some(layer) = &mut display { layer.detach(island); }
+                DestroyWindow(island).unwrap();
+                DestroyWindow(backdrop).unwrap();
+                if external.is_none() { DestroyWindow(below).unwrap(); }
             }
         }
     }
