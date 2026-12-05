@@ -153,7 +153,7 @@ pub struct Env {
     pub screen_locked: bool,
     /// 正在生成岛仔演示录屏。
     pub recording: bool,
-    /// 因「全屏时隐藏」而隐藏岛体，沿用外壳对设置和所在屏幕的判断。
+    /// 所在屏幕已触发全屏隐藏或游戏防误触。
     pub fullscreen_hidden: bool,
     /// 前台浏览器的顶部是否与岛重叠；岛仔自身窗口或暂不可读时为 None。
     pub browser_at_top: Option<bool>,
@@ -2542,6 +2542,7 @@ impl App {
         self.last_t = Some(env.t);
         self.t = env.t;
         self.fullscreen_hidden=env.fullscreen_hidden;
+        if env.fullscreen_hidden { ui.disable(); }
         self.quota_tick();
         self.weather_tick();
         self.current_hour=env.hour();
@@ -2694,12 +2695,12 @@ impl App {
         let dock = self.dock();
 
         // ---------- 输入：拖放 ----------
-        let (hovering_files, dropped) = ctx.input(|i| {
+        let (hovering_files, dropped) = if env.fullscreen_hidden { (false, Vec::new()) } else { ctx.input(|i| {
             (
                 !i.raw.hovered_files.is_empty(),
                 i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>(),
             )
-        });
+        }) };
         #[cfg(all(windows, feature="sdk-js"))]
         let (plugin_drop_hovered, dropped) = {
             self.plugin_file_drop.poll(&self.plugins);
@@ -2739,7 +2740,7 @@ impl App {
         let hit = if side {self.side_hit_rect(win,p_prev,self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx, top, p_prev))};
         let page_before=self.page;
         let previous_menu=self.shelf_menu_rect.take();
-        let inside = env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
+        let inside = !env.fullscreen_hidden && env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
         let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
         if !can_keep_hover || !self.open && !self.hover_lock {
             self.hover_open_area = None;
@@ -3810,7 +3811,7 @@ impl App {
             let current_id=&self.settings.display_id;
             let monitor=if *current_id==drag.original_display {drag.original_monitor.as_ref()}else{Some(current_id)};
             let disconnected=monitor.is_some_and(|id|!self.displays.iter().any(|d|d.id==*id));
-            if disconnected || env.cancel_position_drag || ctx.input(|i|i.key_pressed(egui::Key::Escape)) {
+            if disconnected || env.fullscreen_hidden || env.cancel_position_drag || ctx.input(|i|i.key_pressed(egui::Key::Escape)) {
                 self.settings.display_id=drag.original_display;
                 (self.settings.dock,self.settings.island_offset)=drag.original;
                 self.drag_glide=None;
@@ -4038,8 +4039,8 @@ impl App {
     /// 悬停状态机：意图缓冲 → 弹簧展开 → 离开延迟 → 临界阻尼收起；全程可打断。
     fn morph(&mut self, want: bool, inside: bool, t: f64, dt: f32) {
         let (bw, bh) = self.base_size();
-        if self.position_drag.is_some() {
-            // 拿起后面板快速收成常驻形态；放大效果由 `drag_scale` 叠加在外形上。
+        if self.fullscreen_hidden || self.position_drag.is_some() {
+            // 全屏期间清掉悬停意图，鼠标离开原区域后才重新接受悬停。
             self.open=false;
             self.hover_lock=true;
             self.hover_since=None;
@@ -4050,6 +4051,10 @@ impl App {
             self.h.tune(CLOSE.0, CLOSE.1);
             self.w.target=bw;
             self.h.target=bh;
+            if self.fullscreen_hidden {
+                self.w.snap(bw);
+                self.h.snap(bh);
+            }
         } else if want {
             self.leave_since = None;
             let since = *self.hover_since.get_or_insert(t);
