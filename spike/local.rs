@@ -76,7 +76,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use source_read::{SourceGrant, SourceKind};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read,
     path::{Component, Path, PathBuf},
@@ -398,6 +398,8 @@ pub struct MaterialSpec<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Output {
+    #[serde(skip)]
+    form_reads: BTreeSet<String>,
     #[serde(default)]
     card: String,
     #[serde(default)]
@@ -1199,15 +1201,23 @@ impl Package {
             }
         }
         let keyboard_event = call.host_event_id(EventName::KeyboardKey).is_some();
+        let track_form = call.action().is_some_and(|(_, form)| !form.is_empty());
         let invocation = call.prepare(&mut input);
+        let invocation = if track_form { interactions::ACTION_WITH_FORM_READS } else { invocation };
         let mocked_ready = mock.and_then(|mock| mock.apply(&mut input));
         let ready = !require_source || mocked_ready.unwrap_or(source_ready);
         let raw = devtools::run_script(
             self.source.as_bytes(), &self.manifest.entry, input.to_string(), invocation, logs,
         )?;
+        let (raw, form_reads) = if track_form {
+            serde_json::from_str::<(String, BTreeSet<String>)>(&raw)?
+        } else {
+            (raw, BTreeSet::new())
+        };
         let (output, storage) = script_settings::split_output(&raw)?;
         let mut output: Output = serde_json::from_value(output)?;
         output.storage = storage;
+        output.form_reads = form_reads;
         if output.goto.as_deref().is_some_and(|page| {
             !keyboard_event || !self.manifest.has_capability("navigation.goto") || plugin_keyboard::builtin_page(page).is_none()
         }) {
@@ -1367,7 +1377,7 @@ impl RefreshDeadline {
 struct Job {
     cancelled: Arc<AtomicBool>,
     reading_source: bool,
-    is_action: bool,
+    action: Option<(String, Values)>,
     is_refresh: bool,
     background_refresh: bool,
     pinned_entry: Option<PinnedEntry>,
@@ -2186,6 +2196,7 @@ impl LocalPlugins {
             .collect();
         for (id, result) in finished {
             let job = self.jobs.remove(&id).unwrap();
+            let is_action = job.action.is_some();
             if job.cancelled.load(Ordering::Acquire) {
                 continue;
             }
@@ -2206,7 +2217,7 @@ impl LocalPlugins {
                 entry.as_ref().is_ok_and(|(_, status)| status.fresh_at(chrono::Utc::now().timestamp())
                     && status.state != crate::plugin_status::StatusState::Offline)
             });
-            self.interactions.action_changed |= job.is_action;
+            self.interactions.action_changed |= is_action;
             let stale_view = job.pinned_entry.as_ref() != self.interactions.entry_for(&id);
             if stale_view && job.is_refresh {
                 continue;
@@ -2237,7 +2248,7 @@ impl LocalPlugins {
                     }
                     Ok(Some(output))
                 });
-            if job.is_action {
+            if is_action {
                 self.interactions.finish_pinned_action(&id, matches!(&result, Ok(Some(_))));
             }
             if let Some(next) = self.next.get_mut(&id) {
@@ -2247,7 +2258,7 @@ impl LocalPlugins {
                 Ok(Some(ref output)) if preserve_status && output.status.as_ref().is_none_or(|status| {
                     status.state == crate::plugin_status::StatusState::Offline
                 }) => {}
-                Ok(Some(Output { card, marker, quota, status, notice, next_refresh_at, pinned, goto, .. })) => {
+                Ok(Some(Output { card, marker, quota, status, notice, next_refresh_at, pinned, goto, form_reads, .. })) => {
                     if let Some((event, page)) = job.keyboard_event.zip(goto.as_deref().and_then(plugin_keyboard::builtin_page)) {
                         self.keyboard_jump = Some((event, page));
                     }
@@ -2259,7 +2270,9 @@ impl LocalPlugins {
                     let _ = notice;
                     // 切页前受理的动作和事件照常生效，页面由新入口的刷新绘制。
                     if stale_view { continue; }
-                    self.interactions.update_form(&id, status.as_ref(), job.background_refresh);
+                    let previous = self.status.get(&id).and_then(|result| result.as_ref().ok()).map(|(_, status)| status);
+                    let submitted = job.action.as_ref().map(|(_, form)| (form, &form_reads));
+                    self.interactions.update_form(&id, previous, status.as_ref(), job.background_refresh, submitted);
                     self.errors.remove(&id);
                     let Some(manifest) = self
                         .records
@@ -2332,14 +2345,14 @@ impl LocalPlugins {
                     self.pinned.set_output(&id, None);
                     self.status.insert(id, Err(StatusHealth::Offline));
                 }
-                Err(e) if e == devtools::SCRIPT_TIMEOUT && !job.is_action => {
+                Err(e) if e == devtools::SCRIPT_TIMEOUT && !is_action => {
                     if !job.reading_source && !self.errors.get(&id).is_some_and(|error| error == &e) {
                         // 调度超时后用原输入补算一次，已有画面与常驻继续显示。
                         self.next.remove(&id);
                     }
                     self.errors.insert(id, e);
                 }
-                Err(e) if job.is_action || preserve_status => {
+                Err(e) if is_action || preserve_status => {
                     // 动作未提交，保留上一帧和表单，用户可以直接重试。
                     self.errors.insert(id, e);
                 }
@@ -2405,7 +2418,8 @@ impl LocalPlugins {
             let call = if settings_refresh { Call::Refresh } else { self.interactions.pop_call(&id) };
             let pinned_entry = call.pinned_entry(self.interactions.entry_for(&id)).cloned();
             let worker_entry = pinned_entry.clone();
-            let is_action = matches!(&call, Call::Action { .. } | Call::Interaction { .. });
+            let action = call.action().map(|(id, form)| (id.to_owned(), form.clone()));
+            let is_action = action.is_some();
             let is_refresh = matches!(&call, Call::Refresh);
             let keyboard_event = call.host_event_id(EventName::KeyboardKey).map(str::to_owned);
             let mut r = self.records[&id].clone();
@@ -2529,7 +2543,7 @@ impl LocalPlugins {
                     self.jobs.insert(id, Job {
                         cancelled,
                         reading_source,
-                        is_action,
+                        action,
                         is_refresh,
                         background_refresh,
                         pinned_entry,
