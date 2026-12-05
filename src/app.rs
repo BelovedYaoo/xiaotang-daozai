@@ -2541,6 +2541,17 @@ impl App {
         let elapsed = self.last_t.map(|at| (env.t - at).max(0.0) as f32).unwrap_or(0.0);
         self.last_t = Some(env.t);
         self.t = env.t;
+        #[cfg(windows)]
+        if let Some(error) = crate::settings_window::HiddenIconsEntry::Island.take_failure(&ctx) {
+            use crate::wechat::HiddenIconsError;
+            self.say(match error {
+                HiddenIconsError::ButtonUnavailable => crate::tr!("没有可显示的隐藏图标", "No hidden icons available"),
+                HiddenIconsError::Busy => crate::tr!("托盘正在响应，请稍后重试", "The tray is busy. Try again shortly."),
+                HiddenIconsError::TaskbarUnavailable | HiddenIconsError::PanelUnavailable =>
+                    crate::tr!("暂时无法打开托盘，请重试", "Could not open the tray. Try again."),
+            });
+            self.toast_below = !self.open;
+        }
         self.fullscreen_hidden=env.fullscreen_hidden;
         if env.fullscreen_hidden { ui.disable(); }
         self.quota_tick();
@@ -4201,7 +4212,7 @@ impl App {
         let battery_space=if show_battery {24.0}else{0.0};
         let group = battery_space + date_w + 8.0 + clock_w;
         // 顶栏共用日程「新增」和天气「刷新」之间的空间，切页时日期和时钟保持原位。
-        let (left,right)=(155.0,300.0-self.header_music_shift());
+        let (left,right)=(155.0,300.0-self.right_header_shift());
         // 直接过渡时钟实际需要移动的距离，避免先等边界追上，再在最后几帧挤动文字。
         let ctx=base.ui.ctx();
         let target_fit=((right-left)/group).min(1.0);
@@ -4277,7 +4288,7 @@ impl App {
             }
         }
         if has_music && (p>0.1 || layout.x[bar::MUSIC].is_some()) {
-            let x=lerp(local_cx+layout.x[bar::MUSIC].unwrap_or(0.0),367.0-self.header_music_shift(),m);
+            let x=lerp(local_cx+layout.x[bar::MUSIC].unwrap_or(0.0),367.0-self.right_header_shift(),m);
             let y=lerp(15.0,18.0,m);
             paint::playback_bars(base,x,y,self.t,self.media.playing,theme::WHITE);
             if self.open && reveal>0.6 && base.hit(x-13.0,y-14.0,26.0,28.0,"header-music")
@@ -4397,8 +4408,31 @@ impl App {
         self.hold_open || self.page==SHELF_PAGE && self.calendar.draft.is_none() && self.task_dialog.is_none()
     }
 
-    pub(crate) fn header_music_shift(&self)->f32 {
+    pub(crate) fn right_header_shift(&self)->f32 {
+        if cfg!(windows) && self.settings.show_tray_shortcut {
+            // 托盘固定在图钉左侧，播放时把声波留在托盘左侧。
+            return if self.media.is_music() {56.0} else {28.0};
+        }
         if self.media.is_music() {28.0*smoothstep(0.0,0.65,self.hold_slot)}else{0.0}
+    }
+
+    #[cfg(windows)]
+    fn draw_tray_shortcut(&self,c:&Card) {
+        use crate::settings_window::{HiddenIconsAction, HiddenIconsEntry};
+        if !self.settings.show_tray_shortcut || !self.open || self.reveal<0.85 {return;}
+        let Some(button)=c.edge_control(326.0,4.0,26.0,28.0) else{return;};
+        let entry=HiddenIconsEntry::Island;
+        let busy=matches!(entry.current(c.ui.ctx()),HiddenIconsAction::Opening);
+        let button=if busy {button.ghost().faded(0.55)} else {button};
+        let label=crate::tr!("显示隐藏的图标", "Show hidden icons");
+        let response=button.hit(326.0,4.0,26.0,28.0,"system-tray")
+            .on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,button.live,label));
+        let (hover,press)=button.hover_t(&response);
+        button.circle(339.0,18.0,12.0,Color32::from_white_alpha((hover*28.0+press*20.0) as u8));
+        button.scaled(339.0,18.0,1.0-press*0.08).path(&[(334.5,20.0),(339.0,15.5),(343.5,20.0)],
+            1.7,paint::mix(theme::GRAY,theme::WHITE,0.45+0.55*hover));
+        if response.clicked() {entry.start(c.ui.ctx());}
     }
 
     fn draw_hold_open(&mut self,c:&Card) {
@@ -4427,6 +4461,8 @@ impl App {
     }
 
     fn panel_body(&mut self, c: &Card, env: &Env, cmds: &mut Vec<Cmd>) -> bool {
+        #[cfg(windows)]
+        self.draw_tray_shortcut(c);
         let settings_card=if self.side() {c.edge_control(380.0,4.0,28.0,28.0)} else {Some(c.clone())};
         if let Some(c)=settings_card {
             let settings=c.hit(380.0,4.0,28.0,28.0,"page-settings").on_hover_text(crate::tr!("打开{}设置窗口", "Open {} settings";self.navigation_page_name(self.page)));
@@ -4806,7 +4842,7 @@ impl App {
             return;
         }
         // 页面内容横向滑动，右侧操作只随切页淡入淡出，避免滑过图钉。
-        let actions=header.shifted(-self.header_music_shift(),0.0);
+        let actions=header.shifted(-self.right_header_shift(),0.0);
         #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
         if page==4 && crate::sdk_spike::live_card(c){return;}
         match page {

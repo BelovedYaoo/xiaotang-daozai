@@ -2562,6 +2562,18 @@ impl App {
                                 }
                             });
                         });
+                        #[cfg(windows)]
+                        {
+                            settings_label(ui,crate::tr!("系统托盘", "System tray"));
+                            settings_card(ui,|ui|{
+                                let before=self.settings.show_tray_shortcut;
+                                setting_row(ui,crate::tr!("在岛上显示托盘按钮", "Show tray button on the island"),
+                                    "",&mut self.settings.show_tray_shortcut);
+                                if self.settings.show_tray_shortcut!=before {ctx.request_repaint_of(egui::ViewportId::ROOT);}
+                                ui.separator();
+                                crate::settings_window::hidden_icons_action(ui);
+                            });
+                        }
                         settings_label(ui,crate::tr!("设置页外观", "Settings Appearance"));
                         settings_card(ui,|ui|{
                             use crate::settings_theme::SettingsTheme;
