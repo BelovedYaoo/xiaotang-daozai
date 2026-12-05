@@ -67,7 +67,7 @@ fn settings_hidden_icons_stays_available_when_the_island_passes_through_clicks()
 
 #[cfg(windows)]
 #[test]
-fn click_through_key_changes_in_general_settings_and_survives_restart() {
+fn click_through_settings_can_toggle_interaction_and_save_the_key() {
     use crate::model::Settings;
 
     let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -116,12 +116,30 @@ fn click_through_key_changes_in_general_settings_and_survives_restart() {
         }
         frame(h)
     };
+    let toggle = |frame: &egui::FullOutput| {
+        let title = label(frame, crate::tr!("鼠标穿透", "Mouse click-through"));
+        frame.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Rect(r) if (r.rect.width() - crate::extras::SETTINGS_SWITCH_W).abs() < 0.5
+                && (r.rect.height() - 20.0).abs() < 0.5
+                && r.rect.center().x > title.x && (r.rect.center().y - title.y).abs() < 24.0
+                && shape.clip_rect.contains_rect(r.rect) => Some(r.rect.center()),
+            _ => None,
+        }).expect("鼠标穿透开关应出现在通用设置")
+    };
     let _ = frame(&mut h);
     let general = frame(&mut h);
-    let choices = click(&mut h, label(&general, "Alt"));
-    let _ = click(&mut h, label(&choices, "Ctrl"));
+    assert!(!h.app.mouse_passthrough());
+    let enabled = click(&mut h, toggle(&general));
+    assert!(h.app.mouse_passthrough());
+    let choices = click(&mut h, label(&enabled, "Alt"));
+    let changed = click(&mut h, label(&choices, "Ctrl"));
     assert_eq!(h.app.settings.mouse_passthrough_key.name(), "Ctrl");
-    assert_eq!(Settings::load().mouse_passthrough_key.name(), "Ctrl");
+
+    let restarted = App::new(&egui::Context::default(), Options { fetch_lyrics: false, pet_idle: 1e9 });
+    assert!(!restarted.mouse_passthrough());
+    assert_eq!(restarted.settings.mouse_passthrough_key.name(), "Ctrl");
+    let _ = click(&mut h, toggle(&changed));
+    assert!(!h.app.mouse_passthrough());
 }
 
 #[test]
