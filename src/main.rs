@@ -60,7 +60,6 @@ struct Shell {
     system_ready: bool,
     #[cfg(windows)]
     system_rx: std::sync::mpsc::Receiver<daozai::system::Observation>,
-    fullscreen: Option<daozai::display_layout::Bounds>,
     input_state:daozai::input::Monitor,
     #[cfg(windows)]
     input_keys:Option<daozai::input::Shortcuts>,
@@ -402,7 +401,6 @@ impl Shell {
             system_state,
             #[cfg(windows)] system_ready:false,
             #[cfg(windows)] system_rx,
-            fullscreen:None,
             input_state:daozai::input::Monitor::new(initial_input),
             #[cfg(windows)] input_keys:daozai::input::Shortcuts::start(),
             #[cfg(windows)] incoming,
@@ -797,9 +795,10 @@ impl eframe::App for Shell {
                 }
                 self.system_state=new;
                 self.system_ready=true;
-                self.fullscreen=observation.fullscreen;
             }
-            self.hidden=!self.app.dragging_position() && daozai::display_layout::hide_for_fullscreen(self.app.settings.hide_fullscreen,self.fullscreen,daozai::display_layout::selected(&self.app.displays,&self.app.settings.display_id).map(|d|d.bounds));
+            let island = daozai::display_layout::selected(&self.app.displays,&self.app.settings.display_id).map(|d|d.bounds);
+            self.hidden = daozai::system::fullscreen(foreground_changed)
+                .is_some_and(|active| active.hides_island(&self.app.settings, island, self.app.dragging_position()));
             // 毛玻璃：在岛体左右两侧和画布底边（都在窗口区域之外）取样，估计岛背后的明暗。
             if self.app.effective_skin().is_glass() && !self.hidden {
                 let sampler=self.backdrop.get_or_insert_with(daozai::backdrop::Sampler::start);
