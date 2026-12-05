@@ -609,6 +609,8 @@ function refresh({settings}) {
 
 点击脚本动作时，岛仔在后台调用 `action({settings, storage, today, source?, action:{id, form}})`。`form` 是字段键到文字的映射，未填的字段为 `""`。按钮和列表项只在生成它们的状态结果仍有效时接受点击。状态刷新、停用插件、修改设置或关闭所属模块都会使对应的旧结果失效。
 
+普通按钮与列表动作可连续触发，宿主按点击顺序执行，并避免同一动作在等待期间重复提交。动作执行时可继续编辑表单。脚本读取并成功提交的字段会接受返回的值，提交后继续输入的文字和未被动作读取的草稿会保留，改成其他字段或由插件明确更新初始值时使用新的定义。
+
 清单声明 `event` 并列出 `"events":["focus.finished"]`。每次专注计时结束只投递一次。同一个插件已有调用时，事件按顺序等候。插件停用或所属模块关闭期间的事件不补发。全局函数 `event(input)` 收到与 `refresh` 相同的通用字段及 `event:{name, id, at, minutes}`，`at` 为 Unix 秒，`minutes` 为本轮配置的专注分钟数。
 
 - **设备占用**。Windows 独立状态页可把 `device.use` 加入 `events`。用户在所属设置页打开「设备占用」后，收到 `event:{name,id,at,kind,devices}`。`kind` 可为 `snapshot`、`changed` 或 `unavailable`。`devices` 是 `{camera:[应用名],microphone:[应用名]}`，每次包含当前所有占用项。Windows 记录不可用时 `devices` 为 `null`。宿主提供 Windows 实际记录的当前用户活动，密集变更合并为最新快照。

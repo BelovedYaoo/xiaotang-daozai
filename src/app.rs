@@ -3268,6 +3268,10 @@ impl App {
         let repaint_after=if pet_visible {
             repaint_after.min(self.pet.body_frame_delay().unwrap_or(std::time::Duration::MAX))
         } else { repaint_after };
+        #[cfg(feature="sdk-js")]
+        let repaint_after=if self.plugins.has_queued_status_action() {
+            repaint_after.min(Duration::from_millis(32))
+        } else { repaint_after };
         cmds.append(&mut self.pending);
         let next_hit=if side {self.side_hit_rect(win,self.progress(),self.page_height.pos).translate(offset)} else {orient(self.hit_rect(cx,top,self.progress()))};
         #[cfg(feature="sdk-js")]

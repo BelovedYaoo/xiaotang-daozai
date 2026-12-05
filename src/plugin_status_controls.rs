@@ -85,6 +85,8 @@ pub(crate) struct Interaction<'a> {
     editable: bool,
     form: &'a mut BTreeMap<String, String>,
     enabled: bool,
+    exclusive: bool,
+    pending_actions: &'a [&'a str],
     clicked: Option<ClickTarget>,
     response: InteractionResponse,
 }
@@ -105,9 +107,16 @@ impl<'a> Interaction<'a> {
             editable,
             form,
             enabled,
+            exclusive: enabled,
+            pending_actions: &[],
             clicked: None,
             response: Default::default(),
         }
+    }
+
+    pub(crate) fn set_pending_actions(&mut self, pending: &'a [&'a str], exclusive: bool) {
+        self.pending_actions = pending;
+        self.exclusive = exclusive;
     }
 
     pub(crate) fn finish(self) -> (InteractionResponse, Option<ClickTarget>) {
@@ -120,14 +129,21 @@ impl<'a> Interaction<'a> {
         let width = ((width + gap) / actions.clone().count().max(1) as f32 - gap).min(98.0);
         for (column, (index, action)) in actions.enumerate() {
             let x = x + column as f32 * (width + gap);
-            let card = if self.enabled || action.open.is_some() || action.copy.is_some() {
+            let ordinary = action.open.is_none() && action.copy.is_none() && action.interaction.is_none();
+            let enabled = if ordinary {
+                self.enabled && !self.pending_actions.contains(&action.id.as_str())
+            } else {
+                self.exclusive || action.open.is_some() || action.copy.is_some()
+            };
+            let card = if enabled {
                 c.clone()
             } else {
                 c.ghost().faded(0.65)
             };
+            let revision = if ordinary { 0 } else { self.revision };
             let id = format!(
                 "plugin-action:{}:{}:{}",
-                self.plugin, self.revision, action.id
+                self.plugin, revision, action.id
             );
             let (button, body) = paint::capsule(
                 &card,
@@ -166,7 +182,9 @@ impl<'a> Interaction<'a> {
         height: f32,
     ) -> f32 {
         let mut body_width = width;
-        let key = (self.plugin, self.revision, index);
+        let script_action = item.action.as_deref().filter(|_| item.open.is_none());
+        let revision = if script_action.is_some() { 0 } else { self.revision };
+        let key = (self.plugin, revision, index, script_action);
         if item.copy.is_some() && item.action.is_some() {
             let copy_width = 44.0;
             body_width -= copy_width + 6.0;
@@ -177,7 +195,7 @@ impl<'a> Interaction<'a> {
                 y + 1.0,
                 copy_width,
                 height - 2.0,
-                &format!("plugin-list-copy:{key:?}"),
+                &format!("plugin-list-copy:{}:{}:{index}", self.plugin, self.revision),
                 theme::BTN,
                 theme::BTN_HOVER,
             );
@@ -196,7 +214,7 @@ impl<'a> Interaction<'a> {
         }
         if item.open.is_some()
             || (item.copy.is_some() && item.action.is_none())
-            || (self.enabled && item.action.is_some())
+            || (self.enabled && script_action.is_some_and(|action| !self.pending_actions.contains(&action)))
         {
             let hit = c.hit(x, y, body_width, height, ("plugin-list-item", key));
             if hit.hovered() && c.live {

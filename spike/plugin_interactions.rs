@@ -5,12 +5,28 @@ use crate::{
     paint::Card,
     plugin_canvas::{live::Hit, Kind, Node},
     plugin_canvas_ui::{LiveOptions, LiveResult},
-    plugin_status::valid_text,
+    plugin_status::{valid_text, StatusState},
     plugin_status_ui::{self, ClickTarget, Interaction, InteractionResponse},
 };
 use eframe::egui;
 use std::collections::{BTreeSet, VecDeque};
 use url::{Host, Url};
+
+const MAX_QUEUED_STATUS_ACTIONS: usize = 12;
+
+// 表单仍以普通对象的方式传给脚本。只记录本次读取的字段，用来区分保存与无关操作。
+pub(super) const ACTION_WITH_FORM_READS: &str = r#"(() => {
+    const read = new Set();
+    const own = Object.prototype.hasOwnProperty;
+    __input.action.form = new Proxy(__input.action.form, {
+        get(form, key, receiver) {
+            if (own.call(form, key)) read.add(key);
+            return Reflect.get(form, key, receiver);
+        }
+    });
+    const output = JSON.stringify(action(__input));
+    return JSON.stringify([output, Array.from(read)]);
+})()"#;
 
 // This surface is constrained by the painted island (including bottom/side placement),
 // never by the transparent native viewport.
@@ -104,6 +120,13 @@ pub(super) enum Call {
 }
 
 impl Call {
+    pub(super) fn action(&self) -> Option<(&str, &Values)> {
+        match self {
+            Self::Action { id, form, .. } | Self::Interaction { id, form, .. } => Some((id, form)),
+            _ => None,
+        }
+    }
+
     pub(super) fn pinned_entry<'a>(&'a self, current: Option<&'a PinnedEntry>) -> Option<&'a PinnedEntry> {
         match self {
             Self::Action { entry, .. } | Self::Interaction { entry, .. } => entry.as_ref(),
@@ -253,13 +276,41 @@ impl InteractionState {
         self.pinned_entry.as_ref().filter(|(owner, _)| owner == id).map(|(_, entry)| entry)
     }
 
-    pub(super) fn update_form(&mut self, id: &str, status: Option<&PluginStatus>, background: bool) {
-        if let Some(status) = status.filter(|status| background && !status.fields.is_empty()) {
-            if let Some(draft) = self.forms.get_mut(id) {
-                draft.values.retain(|key, value| status.fields.iter().any(|field| field.key == *key && field.accepts(value)));
-            }
-        } else {
+    pub(super) fn update_form(
+        &mut self,
+        id: &str,
+        previous: Option<&PluginStatus>,
+        status: Option<&PluginStatus>,
+        background: bool,
+        submitted: Option<(&Values, &BTreeSet<String>)>,
+    ) {
+        let Some(status) = status.filter(|status| (background || submitted.is_some()) && !status.fields.is_empty()) else {
             self.forms.remove(id);
+            return;
+        };
+        if let Some(draft) = self.forms.get_mut(id) {
+            let before = draft.values.len();
+            draft.values.retain(|key, value| {
+                let Some(field) = status.fields.iter().find(|field| field.key == *key && field.accepts(value)) else {
+                    return false;
+                };
+                let Some((sent, reads)) = submitted else { return true; };
+                let Some(old) = previous.and_then(|status| status.fields.iter().find(|field| field.key == *key)) else {
+                    return false;
+                };
+                if old.label != field.label || old.multiline != field.multiline {
+                    return false;
+                }
+                if sent.get(key).is_some_and(|submitted| submitted != value) {
+                    return true;
+                }
+                let failed=matches!(status.state, StatusState::Error | StatusState::Offline);
+                (failed || !reads.contains(key))
+                    && old.value.as_deref().unwrap_or_default() == field.value.as_deref().unwrap_or_default()
+            });
+            if before != 0 && draft.values.is_empty() {
+                self.forms.remove(id);
+            }
         }
     }
 
@@ -284,6 +335,10 @@ impl InteractionState {
 
     pub(super) fn has_call(&self, id: &str) -> bool {
         self.calls.contains_key(id)
+    }
+
+    fn can_queue_status_action(&self, id: &str) -> bool {
+        self.calls.get(id).is_none_or(|queue| queue.len() < MAX_QUEUED_STATUS_ACTIONS)
     }
 
     pub(super) fn pop_call(&mut self, id: &str) -> Call {
@@ -482,6 +537,9 @@ impl LocalPlugins {
         let Some((index, button)) = status.actions.iter().enumerate().find(|(_, button)| button.id == action && button.label == label)
             else { return Unavailable };
         let result = if button.copy.is_some() { Copied } else if button.open.is_some() { Opened } else { Queued };
+        if result == Queued && !self.action_available(id) {
+            return Unavailable;
+        }
         if !self.submit_action(ctx, id, *revision, ClickTarget::Button(index)) {
             return Unavailable;
         }
@@ -494,6 +552,10 @@ impl LocalPlugins {
 
     pub(crate) fn take_action_update(&mut self) -> bool {
         std::mem::take(&mut self.interactions.action_changed)
+    }
+
+    pub(crate) fn has_queued_status_action(&self) -> bool {
+        self.interactions.calls.values().any(|queue| queue.iter().any(|call| call.action().is_some()))
     }
 
     pub(crate) fn take_pinned_action_result(&mut self) -> Option<bool> {
@@ -653,9 +715,15 @@ impl LocalPlugins {
         let package = record.package.as_ref().unwrap();
         let logs = &self.devtools.logs;
         let revision = self.status.get(id).and_then(|state| state.as_ref().ok()).map_or(0, |state| state.0);
-        let enabled = self.action_available(id);
-        let editable = enabled || (self.jobs.get(id).is_some_and(|job| job.background_refresh)
-            && !self.interactions.has_call(id) && !self.source_settings_refreshing(id));
+        let exclusive = self.action_available(id);
+        let editable = !self.source_settings_refreshing(id);
+        let enabled = editable && self.interactions.can_queue_status_action(id);
+        let pending: Vec<&str> = self.jobs.get(id)
+            .and_then(|job| job.action.as_ref().map(|(action, _)| action.as_str()))
+            .into_iter()
+            .chain(self.interactions.calls.get(id).into_iter().flatten()
+                .filter_map(|call| call.action().map(|(action, _)| action)))
+            .collect();
         let pet_sheets = self.appearance_pet();
         let mut live = LiveResult::default();
         let mut paint_canvas = |card: &Card<'_>, canvas: &Arc<Canvas>, area, theme| {
@@ -664,7 +732,7 @@ impl LocalPlugins {
                 now: chrono::Utc::now(),
                 interaction_interval,
                 revision,
-                allow_action: enabled,
+                allow_action: exclusive,
                 interactive: card.live,
                 pinned_elapsed: None,
             };
@@ -692,6 +760,7 @@ impl LocalPlugins {
                 .or_insert_with(|| FormDraft { revision, values: Values::new() });
             apply_multiline_draft(&mut status, &draft.values);
             let mut interaction = Interaction::new(id, revision, draft.revision, &mut draft.values, enabled, editable);
+            interaction.set_pending_actions(&pending, exclusive);
             plugin_status_ui::draw_interactive_status_page(
                 c, id, &status, layout.as_ref(), backdrop, hide_sensitive, &mut interaction,
                 Some(&mut paint_canvas),
@@ -884,6 +953,7 @@ impl LocalPlugins {
             ClickTarget::Button(index) => status.actions.get(*index).and_then(|button| button.interaction.clone()),
             _ => None,
         };
+        let queueable = card.is_none() && matches!(&target, ClickTarget::Button(_) | ClickTarget::Item(_));
         let (action, open, copy) = match target {
             ClickTarget::Button(index) => {
                 let Some(button) = status.actions.get(index) else {
@@ -932,9 +1002,18 @@ impl LocalPlugins {
             ctx.copy_text(text.to_owned());
             return true;
         }
-        let Some(action) = action.filter(|_| self.action_available(id)) else {
+        let Some(action) = action else { return false; };
+        if queueable {
+            if !self.interactions.can_queue_status_action(id)
+                || self.jobs.get(id).and_then(|job| job.action.as_ref()).is_some_and(|(id, _)| id == action)
+                || self.interactions.calls.get(id).into_iter().flatten()
+                    .any(|call| call.action().is_some_and(|(id, _)| id == action))
+            {
+                return false;
+            }
+        } else if !self.action_available(id) {
             return false;
-        };
+        }
         let action = action.to_owned();
         let values = self.interactions.forms.get(id).map(|draft| &draft.values);
         let form = status
