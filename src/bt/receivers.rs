@@ -951,13 +951,18 @@ mod tests {
                 r"USB\VID_3537&PID_1098\GAMESIR",
                 r"USB\VID_3537&PID_2106\ASLEEP",
                 r"USB\VID_045E&PID_028E\XINPUT",
+                r"USB\VID_3837&PID_6008\V9-DOCK",
+                r"USB\VID_3837&PID_600A\V9-AUDIO",
+                r"USB\VID_388D&PID_0001\FLOW2",
             ],
             |instance| instance.ends_with("ES101T").then(|| " ES101T 2.4g ".into()),
         );
-        assert_eq!(devices.len(), 4);
+        assert_eq!(devices.len(), 6);
         let ganss = devices.iter().find(|device| device.id.ends_with("ES101T")).unwrap();
         assert!(enhancement_receiver(ganss).is_some());
         assert!(devices.iter().any(|device| device.name.contains("VK M5 PRO")));
+        assert!(devices.iter().any(|device| device.name.contains("Flow 2")));
+        assert!(devices.iter().all(|device| !device.id.ends_with("V9-DOCK")));
     }
 
     #[test]
