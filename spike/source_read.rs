@@ -117,13 +117,18 @@ pub(super) fn read_http(raw: &str, token: Option<&str>, cancelled: &AtomicBool) 
         .set("Accept", "application/json, text/plain")
         .set("Accept-Encoding", "identity");
     let authorization = token.map(|value| format!("Bearer {value}"));
-    if let Some(value) = &authorization { request = request.set("Authorization", value); }
+    if let Some(value) = &authorization { request = request.set_sensitive("Authorization", value); }
     let response = request.call()
         .map_err(|_| io::Error::other("本机数据源无法读取"))?;
     if !(200..300).contains(&response.status()) {
         return Err(io::Error::other("本机数据源没有直接返回数据"));
     }
-    read_text(response.into_reader(), cancelled, MAX_BYTES)
+    let text = read_text(response.into_reader(), cancelled, MAX_BYTES)?;
+    #[cfg(windows)]
+    if token.is_some_and(|token| super::source_https::contains_secret(&text, token)) {
+        return Err(io::Error::other("本机数据源返回了配对凭据"));
+    }
+    Ok(text)
 }
 
 pub(super) fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
@@ -349,6 +354,26 @@ mod tests {
         assert!(
             matches!(redirected.accept(), Err(error) if error.kind() == io::ErrorKind::WouldBlock)
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keeps_reflected_pairing_tokens_out_of_read_results() {
+        use std::{io::Write, net::TcpListener, thread};
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/status", listener.local_addr().unwrap());
+        let responder = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(HTTP_TIMEOUT)).unwrap();
+            let request: Vec<_> = io::BufRead::lines(io::BufReader::new(&mut stream))
+                .map(Result::unwrap).take_while(|line| !line.is_empty()).collect();
+            assert!(request.iter().any(|line| line.eq_ignore_ascii_case("Authorization: Bearer example-secret")));
+            let body = r#"{"example\u002dsecret":true}"#;
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let result = read_http(&address, Some("example-secret"), &AtomicBool::new(false));
+        responder.join().unwrap();
+        assert_eq!(result.unwrap_err().to_string(), "本机数据源返回了配对凭据");
     }
 
     #[cfg(windows)]

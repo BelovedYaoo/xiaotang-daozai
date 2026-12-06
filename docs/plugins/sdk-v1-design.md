@@ -454,6 +454,19 @@ function refresh() {
 - 节点可用 `hover:{opacity:1,lift:2,fill:"$accent",hint:"复制"}` 调节悬停外观，并显示最多 40 字的单行提示。提示限制在画布可见区域内。可点击图元也可通过 `hover.details` 声明 1 至 10 行详情，每行最多 96 字。鼠标悬停和键盘聚焦时由宿主在画布范围内排版。折线可用 `tips:[{x:140,label:"12:40",value:"4,106.2"}]` 声明宿主的悬停读数。
 - 带 `clip` 的分组可加 `scroll:{axis:"y",content:420}`。滚轮在区域内移动内容，插件刷新会保留滚动位置。
 
+下面的分组可见高度为 96，内容高度为 200，最大滚动距离为 104。
+
+```js
+function refresh() {
+    return {canvas:{height:96,nodes:[{
+        clip:[0,0,387,96], scroll:{axis:"y",content:200}, group:[
+            {text:"第一行",at:[16,24],size:14,fill:"$text"},
+            {text:"最后一行",at:[16,184],size:14,fill:"$text"}
+        ]
+    }]}};
+}
+```
+
 [画布图元样例](../../spike/examples/canvas-demo/plugin.json)展示图元、渐变、包内图片，以及画布与标准组件混排的方式。脚本的 `canvas` 字段格式见[清单格式检查表的 `$defs.canvas`](sdk-v1.schema.json)。
 
 ## 6. 数据能留多久
@@ -608,7 +621,7 @@ function refresh({settings}) {
 
 #### 本机动作代理
 
-Windows 状态页可同时声明 `source.read: loopback` 和 `source.write: loopback`。通过 `writeSources: [{key, path}]` 列出最多四个 POST 路径。路径使用同一个用户授权的 HTTP 回环主机和端口。授权界面展示读地址和写路径。可选的 `loopbackBearer: true` 要求用户填写配对凭据，宿主通过 Windows 凭据管理器保存并向 GET 和 POST 注入 Bearer 请求头。
+Windows 状态页可同时声明 `source.read: loopback` 和 `source.write: loopback`。通过 `writeSources: [{key, path}]` 列出最多四个 POST 路径。路径使用同一个用户授权的 HTTP 回环主机和端口。授权界面展示读地址和写路径。可选的 `loopbackBearer: true` 要求用户填写配对凭据，宿主通过 Windows 凭据管理器保存并向 GET 和 POST 注入 Bearer 请求头。含配对凭据的响应会被丢弃。
 
 用户点击可产生一次 `{request:{key:"device",method:"POST",body:{enabled:true}}}`。宿主重新验证授权、所属页面和数据源，限制 JSON 对象为 8 KiB、响应为 64 KiB、超时 3 秒，每插件每分钟最多 10 次。连接禁用代理和重定向。宿主再次调用 `action`，在 `input.action.lastWrite` 提供 `{status,body}` 或 `{error}`。回执调用、定时刷新和事件均无法提交新请求。停用、撤权或离开页面会取消尚未送出的请求。
 
