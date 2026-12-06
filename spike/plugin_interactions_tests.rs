@@ -676,7 +676,7 @@ fn notices_respect_disable_deduplication_cooldown_and_restart() -> Result<()> {
         host.interactions.notices.insert(
             ID.into(),
             serde_json::from_value(json!({
-                "id": id, "title": "便签已满", "body": "已记录 8 条便签。",
+                "id": id, "title": "便签已满", "body": "已记录 8 条便签。", "icon": "star",
             }))?,
         );
         Ok(())
@@ -702,6 +702,12 @@ fn notices_respect_disable_deduplication_cooldown_and_restart() -> Result<()> {
     let mut reopened = LocalPlugins::open(fixture.root.join("installed"));
     give(&mut reopened, "next")?;
     assert!(reopened.take_script_notices(true, 120_000).is_empty());
+    give(&mut reopened, "with-icon")?;
+    let decorated = reopened.take_script_notices(true, 120_000);
+    assert!(matches!(&decorated[..], [Event::Completed(notice)]
+        if notice.icon == crate::plugin_setting_catalog::icon_path("star")));
+    let mut unknown: ScriptNotice = serde_json::from_value(json!({"id":"x","title":"提醒","icon":"https://example.test/a.svg"}))?;
+    assert!(unknown.validate(&mut Vec::new()).is_err());
     Ok(())
 }
 
@@ -1279,5 +1285,71 @@ function action(input) {
     assert_eq!(proxy.join().unwrap()?, ["GET /snapshot HTTP/1.1", "GET /snapshot HTTP/1.1", "POST /change HTTP/1.1"]);
     host.set_source_grant(ID, None)?;
     assert!(host.source_grant(ID).is_none());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn https_post_is_click_only_and_does_not_read_the_endpoint_on_refresh() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["permissions"] = json!({"source.write":"https"});
+    manifest["network"] = json!({"userUrl":true,"userPost":true});
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh(i) {
+  return {status:{state:"idle",label:i.httpsPostAuthorized ? "已授权" : "未授权"}};
+}
+function action(i) {
+  return {httpsPost:{text:"样例"}};
+}"#)?;
+    let mut host = fixture.host()?;
+    assert_eq!(shown(&host), "未授权");
+    // 授权后定时刷新只检查本地授权，不会向此地址发送 GET。
+    let grant = host.records[ID].network().unwrap().grant("https://api.example.invalid/translate")?;
+    host.set_source_grant(ID, Some(grant))?;
+    settle(&mut host);
+    assert_eq!(shown(&host), "已授权");
+    let mut package = host.records[ID].package.clone().unwrap();
+    package.source = "function refresh(){return {httpsPost:{text:'定时'}}}".into();
+    let result = package.render_input(&Values::new(), &Value::Null, TODAY, SourceInput::Unconfigured, Call::Refresh);
+    assert!(matches!(result, Err(error) if error.to_string().contains("HTTPS 提交需要用户点击")));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn scoped_quota_and_apps_input_contains_only_the_authorized_entries() -> Result<()> {
+    use crate::quota::{Account, Provider};
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["capabilities"].as_array_mut().unwrap().extend([json!("quota.read"), json!("apps.launch")]);
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh(i) {
+  if (JSON.stringify(i).includes("private-test-slot") || i.localApps.some(a => "target" in a)) throw "泄漏";
+  return {status:{state:"idle",label:"额度 " + i.quotaAccounts.length + " · 应用 " + i.localApps.length}};
+}
+function action(i) { return refresh(i); }
+"#)?;
+    let mut host = fixture.host()?;
+    assert_eq!(shown(&host), "额度 0 · 应用 0");
+    let mut state = crate::quota_ui::State::default();
+    for id in ["allowed", "other"] {
+        state.config.accounts.push(Account { id:id.into(), alias:id.into(), provider:Provider::NewApi,
+            source:PathBuf::new(), slot:Some("private-test-slot".into()), enabled:true, pinned:false });
+    }
+    host.update_quota_shares(&state, true);
+    host.set_quota_share(ID, "allowed", true)?;
+    host.set_launch_app(ID, Some(&std::env::current_exe()?), None)?;
+    settle(&mut host);
+    assert_eq!(shown(&host), "额度 1 · 应用 1");
+    assert!(host.launch_granted_app(ID, "C:\\Windows\\explorer.exe").is_err());
+    host.revoke_removed_quota_account("allowed");
+    let key = host.records[ID].launch_apps.keys().next().unwrap().clone();
+    host.set_launch_app(ID, None, Some(&key))?;
+    settle(&mut host);
+    assert_eq!(shown(&host), "额度 0 · 应用 0");
+    assert!(host.launch_granted_app(ID, &key).is_err());
     Ok(())
 }

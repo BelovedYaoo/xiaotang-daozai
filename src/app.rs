@@ -2609,6 +2609,8 @@ impl App {
         }
         let mut cmds = Vec::new();
 
+        #[cfg(all(windows, feature="sdk-js"))]
+        self.plugins.poll_selection(&ctx, !env.recording && !env.screen_locked && !env.fullscreen_hidden);
         self.tick(env, dt, elapsed);
         #[cfg(all(windows, feature="sdk-js"))]
         self.tick_codex_live(&ctx, env);
@@ -4995,6 +4997,7 @@ impl App {
             let plugin_start=std::time::Instant::now();
             let calendar_on=self.module_on(CALENDAR_PAGE);
             let quota_on=self.quota_active();
+            self.plugins.update_quota_shares(&self.quota, quota_on);
             let island_visible = !env.fullscreen_hidden && !env.screen_locked;
             let shown_page = self.plugin_canvas_frame.as_ref()
                 .filter(|(page, _)| island_visible && self.open && *page == self.page)

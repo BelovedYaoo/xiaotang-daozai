@@ -130,6 +130,11 @@ pub(crate) fn valid_image_path(path: &str) -> bool {
         })
 }
 
+pub(crate) fn app_image_key(path: &str) -> Option<&str> {
+    let key = path.strip_prefix("app:")?;
+    (key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit())).then_some(key)
+}
+
 fn valid_name(name: &str) -> bool {
     !name.trim().is_empty() && !name.chars().any(char::is_control)
 }
@@ -705,7 +710,7 @@ impl Budget<'_> {
         if let Some(image) = raw.image.take() {
             let rect = raw.rect.take().ok_or("画布图片缺少 rect")?;
             self.bounds(&rect)?;
-            if !valid_image_path(&image) {
+            if !valid_image_path(&image) && app_image_key(&image).is_none() {
                 return Err(format!("画布图片须为包内 PNG 或 SVG（{image}）"));
             }
             return Ok(Kind::Image {

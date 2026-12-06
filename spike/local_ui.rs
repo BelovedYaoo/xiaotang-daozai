@@ -47,6 +47,7 @@ type CoverCache = std::collections::VecDeque<(egui::Id, Option<egui::TextureHand
 struct SourceDialog {
     plugin: String,
     url: String,
+    private_ip: String,
     network: Option<source_https::Network>,
     loopback_paths: Vec<source_write::WriteSource>,
     loopback_bearer: bool,
@@ -163,7 +164,7 @@ fn source_credential_fields_show_destinations_and_keep_inputs_separate() -> Resu
         let network: source_https::Network = serde_json::from_value(config)?;
         assert!(network.valid(&Values::new()));
         let mut dialog = SourceDialog {
-            plugin: "example.form".into(), url: String::new(), network: Some(network.clone()),
+            plugin: "example.form".into(), url: String::new(), private_ip: String::new(), network: Some(network.clone()),
             loopback_paths: Vec::new(), loopback_bearer: false, loopback_token: String::new(),
             secrets: BTreeMap::new(), error: String::new(), result: None,
         };
@@ -1717,12 +1718,18 @@ impl LocalPlugins {
     #[cfg(windows)]
     fn open_source_dialog(&self, ui: &egui::Ui, id: &str) {
         let manifest = &self.records[id].package.as_ref().unwrap().manifest;
-        let url = match self.source_grant(id) {
-            Some(SourceGrant::Loopback(url) | SourceGrant::LoopbackActions { url, .. } | SourceGrant::Https { url }) => url.clone(),
+        let grant = self.source_grant(id);
+        let url = match grant {
+            Some(SourceGrant::Loopback(url) | SourceGrant::LoopbackActions { url, .. } | SourceGrant::Https { url }
+                | SourceGrant::HttpsPrivate { url, .. } | SourceGrant::HttpsPost { url }) => url.clone(),
             _ => source_preset(manifest),
         };
+        let private_ip = match grant {
+            Some(SourceGrant::HttpsPrivate { ip, .. }) => ip.to_string(),
+            _ => String::new(),
+        };
         let mut dialog = SourceDialog {
-            plugin: id.to_owned(), url, network: self.records[id].network().cloned(),
+            plugin: id.to_owned(), url, private_ip, network: self.records[id].network().cloned(),
             loopback_paths: manifest.write_sources.clone(), loopback_bearer: manifest.loopback_bearer, loopback_token: String::new(),
             secrets: BTreeMap::new(), error: String::new(), result: None,
         };
@@ -1770,7 +1777,9 @@ impl LocalPlugins {
             .show(&ctx, |ui| {
                 ui.set_width(395.0);
                 settings_apply_style(ui);
-                let mut close = settings_modal_title(ui, if dialog.loopback_paths.is_empty() {
+                let mut close = settings_modal_title(ui, if network.as_ref().is_some_and(|network| network.user_post) {
+                    crate::tr!("HTTPS 提交授权", "HTTPS submission access")
+                } else if dialog.loopback_paths.is_empty() {
                     crate::tr!("只读数据源", "Read-only data sources")
                 } else { crate::tr!("本机数据与操作", "Local data and actions") });
                 ui.add(egui::Label::new(name).truncate());
@@ -1779,7 +1788,9 @@ impl LocalPlugins {
                     ui.colored_label(ok_color(ui), egui::RichText::new(dialog.result.unwrap_or(crate::tr!("已授权", "Authorized"))).strong());
                     let target = match grant {
                         SourceGrant::File(path) => path.to_string_lossy(),
-                        SourceGrant::Loopback(url) | SourceGrant::LoopbackActions { url, .. } | SourceGrant::Https { url } => url.as_str().into(),
+                        SourceGrant::Loopback(url) | SourceGrant::LoopbackActions { url, .. }
+                        | SourceGrant::Https { url } | SourceGrant::HttpsPost { url } => url.as_str().into(),
+                        SourceGrant::HttpsPrivate { url, ip } => format!("{url} · {ip}").into(),
                         SourceGrant::HttpsSources { hosts, .. } => hosts.join("、").into(),
                     };
                     ui.add(egui::Label::new(target.as_ref()).truncate()).on_hover_text(target.as_ref());
@@ -1823,7 +1834,9 @@ impl LocalPlugins {
                             if let Some(domain) = network.source_address(dialog.url.trim()).ok()
                                 .and_then(|url| url.host_str().map(str::to_owned))
                             {
-                                let hint = if network.credential.is_some() {
+                                let hint = if network.user_post {
+                                    crate::tr!("点击对应插件按钮时向 {} 提交 JSON 数据", "The plugin button submits JSON data to {}"; domain)
+                                } else if network.credential.is_some() {
                                     crate::tr!("密钥将发送到 {}", "The key will be sent to {}"; domain)
                                 } else { crate::tr!("将从 {} 读取", "Read from {}"; domain) };
                                 settings_hint(ui, &hint);
@@ -1831,11 +1844,19 @@ impl LocalPlugins {
                         } else {
                             settings_hint(ui, &crate::tr!("允许的域名 · {}", "Allowed domains · {}"; network.hosts.join("、")));
                         }
+                        if network.allow_private {
+                            settings_control_row(ui, crate::tr!("固定内网 IP（可选）", "Pinned private IP (optional)"), 172., |ui| {
+                                ui.add(egui::TextEdit::singleline(&mut dialog.private_ip).char_limit(45).hint_text("192.168.1.10"))
+                            });
+                            settings_hint(ui, crate::tr!("填写后仅允许连接域名解析出的这个内网地址，并校验 HTTPS 证书。",
+                                "The connection uses this exact private DNS result and verifies the HTTPS certificate."));
+                        }
                         egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 245.0).clamp(100.0, 440.0))
                             .show(ui, |ui| source_credentials_ui(ui, network, &mut dialog));
                         let has_credentials = !dialog.secrets.is_empty();
                         if grant.is_none() || !multiple || has_credentials {
                             let label = if grant.is_some() { crate::tr!("更新授权", "Update access") }
+                                else if network.user_post { crate::tr!("授权向此地址提交", "Authorize submissions to this address") }
                                 else if multiple { crate::tr!("授权读取这些来源", "Grant access to these sources") }
                                 else { crate::tr!("授权读取此地址", "Grant access to this address") };
                             approve = ui.add_enabled((multiple || !dialog.url.trim().is_empty())
@@ -1869,6 +1890,8 @@ impl LocalPlugins {
             }
         } else if approve {
             Some(match &network {
+                Some(network) if !dialog.private_ip.trim().is_empty() =>
+                    network.private_grant(&dialog.url, &dialog.private_ip).map(Some).map_err(|err| err.to_string()),
                 Some(network) => network.grant(&dialog.url).map(Some).map_err(|err| err.to_string()),
                 None => source_read::grant_url(&dialog.url).map(|grant| Some(match grant {
                     SourceGrant::Loopback(url) if !dialog.loopback_paths.is_empty() => SourceGrant::LoopbackActions {
@@ -1905,6 +1928,7 @@ impl LocalPlugins {
                 dialog.result = Some(if revoke { crate::tr!("已撤销授权", "Access revoked") } else { crate::tr!("授权成功", "Access granted") });
                 if revoke {
                     dialog.url = preset;
+                    dialog.private_ip.clear();
                 }
             }
             ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -2549,7 +2573,12 @@ impl LocalPlugins {
         let device_use = manifest.declares_device_use().then(|| self.device_use_granted(id));
         #[cfg(windows)]
         let codex_tasks = manifest.has_capability("codex.tasks").then(|| self.codex_tasks_granted(id));
+        #[cfg(windows)]
+        let selection = manifest.has_capability("selection.read").then_some(record.selection_shortcut);
         let standalone = standalone_settings_page(manifest);
+        let quota_access = manifest.has_capability("quota.read").then(|| record.quota_accounts.clone());
+        #[cfg(windows)]
+        let local_apps = manifest.has_capability("apps.launch").then(|| record.launch_apps.clone());
         let grouped = id == "daozai.days" || standalone;
         let mut sections = std::collections::BTreeMap::<_, Vec<_>>::new();
         for field in &manifest.settings {
@@ -2639,7 +2668,7 @@ impl LocalPlugins {
             self.open_source_dialog(ui, id);
         }
         #[cfg(windows)]
-        if device_use.is_some() || codex_tasks.is_some() {
+        if device_use.is_some() || codex_tasks.is_some() || selection.is_some() {
             settings_label(ui, crate::tr!("插件授权", "Plugin permissions"));
             settings_card(ui, |ui| {
                 if let Some(granted) = device_use {
@@ -2660,6 +2689,60 @@ impl LocalPlugins {
                             self.notice = error.to_string();
                         }
                     }
+                }
+                if let Some(shortcut) = selection {
+                    if device_use.is_some() || codex_tasks.is_some() { ui.separator(); }
+                    self.selection_permission(ui, id, shortcut);
+                }
+            });
+        }
+        if let Some(grants) = quota_access {
+            settings_label(ui, crate::tr!("AI 额度读取权限", "AI quota access"));
+            let accounts: Vec<_> = self.quota_accounts.iter().map(|share| (share.id.clone(), share.name.clone())).collect();
+            settings_card(ui, |ui| {
+                if accounts.is_empty() {
+                    settings_hint(ui, crate::tr!("请先在 AI 额度里添加账号。", "Add an account in AI Usage first."));
+                }
+                for (account, name) in &accounts {
+                    let granted = grants.contains(account);
+                    if plugin_setting_switch_row(ui, account, name,
+                        crate::tr!("共享此账号的只读额度快照", "Share this account's read-only quota snapshot"), granted, true)
+                    {
+                        if let Err(error) = self.set_quota_share(id, account, !granted) {
+                            self.notice = error.to_string();
+                        }
+                        ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+                    }
+                }
+            });
+        }
+        #[cfg(windows)]
+        if let Some(apps) = local_apps {
+            settings_label(ui, crate::tr!("本机应用授权", "Local app access"));
+            settings_card(ui, |ui| {
+                settings_hint(ui, crate::tr!("插件内点击可启动以下应用。启动参数由系统默认处理。",
+                    "Clicks in this plugin can open the apps below with their default launch behavior."));
+                for (key, app) in &apps {
+                    ui.push_id(key, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(&app.name).on_hover_text(app.target.to_string_lossy());
+                            if ui.button(crate::tr!("撤销", "Revoke")).clicked() {
+                                if let Err(error) = self.set_launch_app(id, None, Some(key)) {
+                                    self.notice = error.to_string();
+                                }
+                            }
+                        });
+                    });
+                }
+                if ui.add_enabled(apps.len() < 8, egui::Button::new(crate::tr!("添加应用", "Add app"))).clicked() {
+                    match crate::system::pick_plugin_app() {
+                        Ok(Some(path)) => if let Err(error) = self.set_launch_app(id, Some(&path), None) {
+                            self.notice = error.to_string();
+                        },
+                        Ok(None) => {}
+                        Err(error) => self.notice = error.to_string(),
+                    }
+                    ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
                 }
             });
         }
@@ -2691,6 +2774,41 @@ impl LocalPlugins {
                 };
                 ui.data_mut(|data| data.insert_temp(notice_id, notice));
             }
+        }
+    }
+
+    #[cfg(windows)]
+    fn selection_permission(&mut self, ui: &mut egui::Ui, id: &str, shortcut: Option<plugin_selection::Shortcut>) {
+        let mut chosen = shortcut;
+        if plugin_setting_switch_row(ui, "selection-grant", crate::tr!("快捷键读取选区", "Read selection on shortcut"),
+            crate::tr!("按下指定的全局快捷键时，将前台应用的选中文字发送给此插件。",
+                "Send selected text from the foreground app to this plugin when you press the chosen global shortcut."),
+            shortcut.is_some(), true)
+        {
+            chosen = shortcut.is_none().then(plugin_selection::Shortcut::default);
+        }
+        if let Some(mut key) = chosen {
+            settings_control_row(ui, crate::tr!("全局快捷键", "Global shortcut"), 80., |ui| {
+                egui::ComboBox::from_id_salt("selection-shortcut").selected_text(key.label()).show_ui(ui, |ui| {
+                    for option in plugin_selection::Shortcut::ALL {
+                        ui.selectable_value(&mut key, option, option.label());
+                    }
+                }).response
+            });
+            chosen = Some(key);
+            if key == plugin_selection::Shortcut::CtrlTab {
+                settings_hint(ui, crate::tr!("生效时会占用其他应用的 Ctrl+Tab。", "While active, this takes Ctrl+Tab from other apps."));
+            }
+            if self.selection.conflicts(id, key) {
+                settings_hint(ui, crate::tr!("无法注册快捷键，请换一个组合，或释放占用后重新授权。",
+                    "Couldn't register the shortcut. Choose a different combination or free it and enable access again."));
+            }
+        }
+        if shortcut != chosen {
+            if let Err(error) = self.set_selection_shortcut(id, chosen) {
+                self.notice = error.to_string();
+            }
+            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
         }
     }
 

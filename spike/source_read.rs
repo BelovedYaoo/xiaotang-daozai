@@ -31,6 +31,10 @@ pub(super) enum SourceGrant {
     #[cfg(windows)]
     Https { url: String },
     #[cfg(windows)]
+    HttpsPrivate { url: String, ip: IpAddr },
+    #[cfg(windows)]
+    HttpsPost { url: String },
+    #[cfg(windows)]
     HttpsSources { hosts: Vec<String>, sources: Vec<super::source_https::NetworkSource> },
 }
 
@@ -42,7 +46,7 @@ impl SourceGrant {
             #[cfg(windows)]
             Self::LoopbackActions { .. } => SourceKind::Loopback,
             #[cfg(windows)]
-            Self::Https { .. } | Self::HttpsSources { .. } => SourceKind::Https,
+            Self::Https { .. } | Self::HttpsPrivate { .. } | Self::HttpsPost { .. } | Self::HttpsSources { .. } => SourceKind::Https,
         }
     }
 
@@ -54,7 +58,8 @@ impl SourceGrant {
             #[cfg(windows)]
             Self::LoopbackActions { .. } => Err(io::Error::other("动作数据源须由宿主读取")),
             #[cfg(windows)]
-            Self::Https { .. } | Self::HttpsSources { .. } => Err(io::Error::other("HTTPS 数据源缺少网络配置")),
+            Self::Https { .. } | Self::HttpsPrivate { .. } | Self::HttpsPost { .. } | Self::HttpsSources { .. } =>
+                Err(io::Error::other("HTTPS 数据源缺少网络配置")),
         }
     }
 }
@@ -202,7 +207,7 @@ pub(super) fn read_local_bytes(
 }
 
 #[cfg(windows)]
-fn open_local_file(path: &Path, cancelled: &AtomicBool) -> io::Result<std::fs::File> {
+pub(super) fn open_local_file(path: &Path, cancelled: &AtomicBool) -> io::Result<std::fs::File> {
     use std::{
         fs,
         os::windows::{

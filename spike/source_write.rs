@@ -37,9 +37,13 @@ pub(super) struct WriteRequest { pub key: String, pub method: String, pub body: 
 
 impl WriteRequest {
     pub(super) fn valid(&self, sources: &[WriteSource]) -> bool {
-        self.method == "POST" && self.body.is_object() && self.body.to_string().len() <= REQUEST_BYTES
+        self.method == "POST" && valid_body(&self.body)
             && sources.iter().any(|source| source.key == self.key)
     }
+}
+
+pub(super) fn valid_body(body: &Value) -> bool {
+    body.is_object() && body.to_string().len() <= REQUEST_BYTES
 }
 
 pub(super) fn valid_token(token: &str) -> bool {
@@ -47,7 +51,7 @@ pub(super) fn valid_token(token: &str) -> bool {
         && token.bytes().all(|b| b.is_ascii_alphanumeric() || b"._~+/-=".contains(&b))
 }
 
-fn rate_limit(plugin: &str, now: Instant) -> io::Result<()> {
+pub(super) fn rate_limit(plugin: &str, now: Instant) -> io::Result<()> {
     static WRITES: OnceLock<Mutex<BTreeMap<String, VecDeque<Instant>>>> = OnceLock::new();
     let mut all = WRITES.get_or_init(Default::default).lock().map_err(|_| io::Error::other("本机动作限流状态不可用"))?;
     all.retain(|_, times| {
