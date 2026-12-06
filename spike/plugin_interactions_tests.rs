@@ -676,7 +676,7 @@ fn notices_respect_disable_deduplication_cooldown_and_restart() -> Result<()> {
         host.interactions.notices.insert(
             ID.into(),
             serde_json::from_value(json!({
-                "id": id, "title": "便签已满", "body": "已记录 8 条便签。",
+                "id": id, "title": "便签已满", "body": "已记录 8 条便签。", "icon": "star",
             }))?,
         );
         Ok(())
@@ -702,6 +702,12 @@ fn notices_respect_disable_deduplication_cooldown_and_restart() -> Result<()> {
     let mut reopened = LocalPlugins::open(fixture.root.join("installed"));
     give(&mut reopened, "next")?;
     assert!(reopened.take_script_notices(true, 120_000).is_empty());
+    give(&mut reopened, "with-icon")?;
+    let decorated = reopened.take_script_notices(true, 120_000);
+    assert!(matches!(&decorated[..], [Event::Completed(notice)]
+        if notice.icon == crate::plugin_setting_catalog::icon_path("star")));
+    let mut unknown: ScriptNotice = serde_json::from_value(json!({"id":"x","title":"提醒","icon":"https://example.test/a.svg"}))?;
+    assert!(unknown.validate(&mut Vec::new()).is_err());
     Ok(())
 }
 
@@ -1145,4 +1151,205 @@ fn browser_open_requires_status_page_and_action() {
     assert!(check("status", &["status.page", "browser.open"]).is_err());
     assert!(check("tasks", &["card", "action", "browser.open"]).is_err());
     assert!(check("status", &["status.page", "action", "browser.open"]).is_ok());
+}
+
+
+#[cfg(windows)]
+#[test]
+fn loopback_default_address_is_validated_and_never_installs_a_grant() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["permissions"] = json!({"source.read":"loopback"});
+    manifest["loopbackDefaultUrl"] = json!("http://127.0.0.1:39778/status");
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    let host = fixture.host()?;
+    assert!(host.source_grant(ID).is_none());
+    let package = Package::read(&fixture.manifest)?;
+    assert_eq!(package.manifest.loopback_default_url.as_deref(), Some("http://127.0.0.1:39778/status"));
+
+    manifest["loopbackDefaultUrl"] = json!("http://example.com/status");
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    assert!(Package::read(&fixture.manifest).is_err());
+    manifest["loopbackDefaultUrl"] = json!("http://127.0.0.1:39778/status");
+    manifest["permissions"] = json!({"source.read":"file"});
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    assert!(Package::read(&fixture.manifest).is_err());
+    Ok(())
+}
+
+#[test]
+fn sdk_keyboard_action_receives_ordered_pages_and_can_return_a_plugin_target() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["capabilities"].as_array_mut().unwrap().push(json!("navigation.goto"));
+    manifest["events"] = json!(["keyboard.key"]);
+    manifest["keyboardKeys"] = json!(["2"]);
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh() { return {status:{state:"idle",label:"就绪"}} }
+function action() { return refresh() }
+function event(input) {
+  const selected = input.event.pages[Number(input.event.key) - 1];
+  return {...refresh(), goto: selected.id};
+}
+"#)?;
+    let mut host = fixture.host()?;
+    let mut session = plugin_keyboard::Session::new(ID.into());
+    session.send(&mut host, "2", vec![json!({"id":"music","name":"音乐"}),
+        json!({"id":"plugin:example.notes","name":"便签"})]);
+    settle(&mut host);
+    let (token, page) = host.take_keyboard_jump().expect("键盘事件应返回跳转目标");
+    assert!(session.accept(&token));
+    assert_eq!(page, "plugin:example.notes");
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn authorized_visible_click_posts_once_and_displays_the_receipt() -> Result<()> {
+    use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener};
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["permissions"] = json!({"source.read":"loopback","source.write":"loopback"});
+    manifest["writeSources"] = json!([{"key":"device","path":"/change"}]);
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh() {
+  return {status:{state:"idle",label:"就绪",actions:[{id:"send",label:"提交"}]}};
+}
+function action(input) {
+  if (input.action.lastWrite) return {status:{state:"succeeded",label:input.action.lastWrite.body.message}};
+  return {...refresh(),request:{key:"device",method:"POST",body:{enabled:true}}};
+}"#)?;
+    let mut host = fixture.host()?;
+
+    let server = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}/snapshot", server.local_addr()?);
+    server.set_nonblocking(true)?;
+    let proxy = std::thread::spawn(move || -> std::io::Result<Vec<String>> {
+        let until = Instant::now() + Duration::from_secs(6);
+        let mut methods = Vec::new();
+        while methods.len() < 3 && Instant::now() < until {
+            let (mut stream, _) = match server.accept() {
+                Ok(pair) => pair,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            methods.push(line.trim().to_owned());
+            let mut content_length = 0;
+            loop {
+                line.clear();
+                if reader.read_line(&mut line)? == 0 || line == "\r\n" { break; }
+                let (name, value) = line.split_once(':').unwrap();
+                if name.eq_ignore_ascii_case("content-length") {
+                    content_length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; content_length];
+            reader.read_exact(&mut body)?;
+            let (status, response) = if methods.last().unwrap().starts_with("POST") {
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"enabled":true}));
+                ("202 Accepted", "{\"message\":\"已收到\"}")
+            } else { ("200 OK", "{}") };
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len())?;
+        }
+        Ok(methods)
+    });
+
+    let sources = serde_json::from_value(manifest["writeSources"].clone())?;
+    host.set_source_grant(ID, Some(SourceGrant::LoopbackActions { url: base, sources, bearer: false }))?;
+    let settle_visible = |host: &mut LocalPlugins, visible: bool| {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            host.tick_features_with_visible_status(true, true, false, TODAY, |_| visible);
+            if host.jobs.is_empty() { break; }
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    settle_visible(&mut host, true);
+    let ctx = egui::Context::default();
+    assert!(host.submit_action(&ctx, ID, revision(&host), ClickTarget::Button(0)));
+    settle_visible(&mut host, false);
+    assert_eq!(shown(&host), "就绪");
+    assert!(host.submit_action(&ctx, ID, revision(&host), ClickTarget::Button(0)));
+    settle_visible(&mut host, true);
+    assert_eq!(shown(&host), "已收到");
+    assert_eq!(proxy.join().unwrap()?, ["GET /snapshot HTTP/1.1", "GET /snapshot HTTP/1.1", "POST /change HTTP/1.1"]);
+    host.set_source_grant(ID, None)?;
+    assert!(host.source_grant(ID).is_none());
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn https_post_is_click_only_and_does_not_read_the_endpoint_on_refresh() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["permissions"] = json!({"source.write":"https"});
+    manifest["network"] = json!({"userUrl":true,"userPost":true});
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh(i) {
+  return {status:{state:"idle",label:i.httpsPostAuthorized ? "已授权" : "未授权"}};
+}
+function action(i) {
+  return {httpsPost:{text:"样例"}};
+}"#)?;
+    let mut host = fixture.host()?;
+    assert_eq!(shown(&host), "未授权");
+    // 授权后定时刷新只检查本地授权，不会向此地址发送 GET。
+    let grant = host.records[ID].network().unwrap().grant("https://api.example.invalid/translate")?;
+    host.set_source_grant(ID, Some(grant))?;
+    settle(&mut host);
+    assert_eq!(shown(&host), "已授权");
+    let mut package = host.records[ID].package.clone().unwrap();
+    package.source = "function refresh(){return {httpsPost:{text:'定时'}}}".into();
+    let result = package.render_input(&Values::new(), &Value::Null, TODAY, SourceInput::Unconfigured, Call::Refresh);
+    assert!(matches!(result, Err(error) if error.to_string().contains("HTTPS 提交需要用户点击")));
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn scoped_quota_and_apps_input_contains_only_the_authorized_entries() -> Result<()> {
+    use crate::quota::{Account, Provider};
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["capabilities"].as_array_mut().unwrap().extend([json!("quota.read"), json!("apps.launch")]);
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh(i) {
+  if (JSON.stringify(i).includes("private-test-slot") || i.localApps.some(a => "target" in a)) throw "泄漏";
+  return {status:{state:"idle",label:"额度 " + i.quotaAccounts.length + " · 应用 " + i.localApps.length}};
+}
+function action(i) { return refresh(i); }
+"#)?;
+    let mut host = fixture.host()?;
+    assert_eq!(shown(&host), "额度 0 · 应用 0");
+    let mut state = crate::quota_ui::State::default();
+    for id in ["allowed", "other"] {
+        state.config.accounts.push(Account { id:id.into(), alias:id.into(), provider:Provider::NewApi,
+            source:PathBuf::new(), slot:Some("private-test-slot".into()), enabled:true, pinned:false });
+    }
+    host.update_quota_shares(&state, true);
+    host.set_quota_share(ID, "allowed", true)?;
+    host.set_launch_app(ID, Some(&std::env::current_exe()?), None)?;
+    settle(&mut host);
+    assert_eq!(shown(&host), "额度 1 · 应用 1");
+    assert!(host.launch_granted_app(ID, "C:\\Windows\\explorer.exe").is_err());
+    host.revoke_removed_quota_account("allowed");
+    let key = host.records[ID].launch_apps.keys().next().unwrap().clone();
+    host.set_launch_app(ID, None, Some(&key))?;
+    settle(&mut host);
+    assert_eq!(shown(&host), "额度 0 · 应用 0");
+    assert!(host.launch_granted_app(ID, &key).is_err());
+    Ok(())
 }
