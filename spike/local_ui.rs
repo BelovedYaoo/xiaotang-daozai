@@ -157,6 +157,7 @@ fn source_credential_fields_show_destinations_and_keep_inputs_separate() -> Resu
         assert!(network.valid(&Values::new()));
         let mut dialog = SourceDialog {
             plugin: "example.form".into(), url: String::new(), network: Some(network.clone()),
+            loopback_paths: Vec::new(), loopback_bearer: false, loopback_token: String::new(),
             secrets: BTreeMap::new(), error: String::new(), result: None,
         };
         dialog.load_secrets(false);
