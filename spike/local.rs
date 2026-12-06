@@ -50,6 +50,9 @@ mod source_request;
 mod source_secrets;
 #[path = "source_read.rs"]
 mod source_read;
+#[cfg(windows)]
+#[path = "source_write.rs"]
+mod source_write;
 #[path = "script_settings.rs"]
 mod script_settings;
 #[path = "settings_info.rs"]
@@ -90,6 +93,8 @@ const PAGE_SHORTCUT_ENTRY: &str = "shortcuts.json";
 const SCRIPT_SOURCE_LIMIT: u64 = 256 * 1024;
 const BACKDROP_PERMISSION: &str = "screen.backdrop";
 const SOURCE_PERMISSION: &str = "source.read";
+#[cfg(windows)]
+const SOURCE_WRITE_PERMISSION: &str = "source.write";
 const API_VERSION: u32 = 2;
 const WIRELESS_PLUGIN_ID: &str = "daozai.wireless-receivers";
 #[cfg(windows)]
@@ -187,6 +192,15 @@ struct Manifest {
     data_version: u32,
     permissions: BTreeMap<String, Value>,
     #[cfg(windows)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    write_sources: Vec<source_write::WriteSource>,
+    #[cfg(windows)]
+    #[serde(default, skip_serializing_if = "is_false")]
+    loopback_bearer: bool,
+    #[cfg(windows)]
+    #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    loopback_default_url: Option<String>,
+    #[cfg(windows)]
     #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
     network: Option<source_https::Network>,
     #[cfg(windows)]
@@ -230,6 +244,14 @@ struct MailViewEntry {
     show_unread: bool,
     start_date_setting: Option<String>,
     aliases_setting: Option<String>,
+}
+
+#[cfg(windows)]
+fn loopback_secret(plugin: &str, bearer: bool) -> std::io::Result<Option<String>> {
+    if !bearer { return Ok(None); }
+    source_https::load_secret(&source_https::secret_key(plugin, source_write::SECRET_SLOT))?
+        .filter(|value| source_write::valid_token(value)).map(Some)
+        .ok_or_else(|| std::io::Error::other("缺少本机数据源凭据"))
 }
 
 fn default_refresh() -> u32 {
@@ -312,6 +334,16 @@ impl Record {
         #[cfg(windows)]
         if grant.kind() == SourceKind::Https && !self.network()?.accepts(grant) {
             return None;
+        }
+        #[cfg(windows)]
+        {
+            let manifest = &self.package.as_ref()?.manifest;
+            match grant {
+                SourceGrant::LoopbackActions { sources, bearer, .. }
+                    if sources != &manifest.write_sources || *bearer != manifest.loopback_bearer => return None,
+                SourceGrant::Loopback(_) if !manifest.write_sources.is_empty() => return None,
+                _ => {}
+            }
         }
         Some(grant)
     }
@@ -422,6 +454,8 @@ struct Output {
     #[cfg(windows)]
     #[serde(rename = "openCodexTask")]
     open_codex_task: Option<CodexTaskRequest>,
+    #[cfg(windows)]
+    request: Option<source_write::WriteRequest>,
 }
 
 #[cfg(windows)]
@@ -437,6 +471,9 @@ enum SourceInput {
     Unconfigured,
     Ready { text: String },
     Offline,
+    #[cfg(windows)]
+    #[serde(rename = "offline")]
+    OfflineWithReason { reason: source_https::SourceFailure },
     #[cfg(windows)]
     #[serde(skip)]
     Multiple(BTreeMap<String, SourceInput>),
@@ -539,10 +576,19 @@ impl Manifest {
     }
 
     fn source_kind(&self) -> Option<SourceKind> {
-        if !cfg!(windows) || self.runtime != "js" || self.permissions.len() != 1 {
+        if !cfg!(windows) || self.runtime != "js" {
             return None;
         }
-        match self.permissions.get(SOURCE_PERMISSION)?.as_str()? {
+        let read = self.permissions.get(SOURCE_PERMISSION)?.as_str()?;
+        #[cfg(windows)]
+        if self.permissions.len() == 2 && read == "loopback"
+            && self.permissions.get(SOURCE_WRITE_PERMISSION).and_then(Value::as_str) == Some("loopback")
+            && self.has_capability("action") && self.is_status_page() && source_write::valid_sources(&self.write_sources)
+        {
+            return Some(SourceKind::Loopback);
+        }
+        if self.permissions.len() != 1 { return None; }
+        match read {
             "file" => Some(SourceKind::File),
             "loopback" => Some(SourceKind::Loopback),
             #[cfg(windows)]
@@ -772,7 +818,17 @@ impl Manifest {
         } else if m.material.is_some()
             || (!m.permissions.is_empty() && m.source_kind().is_none())
         {
-            return Err(fail("脚本插件只能申请 source.read 一项权限，且不能带材质参数"));
+            return Err(fail("脚本插件的数据源权限或材质参数无效"));
+        }
+        #[cfg(windows)]
+        if (m.loopback_bearer || !m.write_sources.is_empty()) && !m.permissions.contains_key(SOURCE_WRITE_PERMISSION) {
+            return Err(fail("本机动作目标和凭据需要 source.write 权限"));
+        }
+        #[cfg(windows)]
+        if m.loopback_default_url.as_deref().is_some_and(|url|
+            m.source_kind() != Some(SourceKind::Loopback) || source_read::grant_url(url).is_err())
+        {
+            return Err(fail("loopbackDefaultUrl 需要本机回环读取权限和有效的完整回环地址"));
         }
         if m.settings.len() > 32
             || (!m.settings.is_empty() && !m.capabilities.iter().any(|c| c == "settings"))
@@ -1219,9 +1275,9 @@ impl Package {
         output.storage = storage;
         output.form_reads = form_reads;
         if output.goto.as_deref().is_some_and(|page| {
-            !keyboard_event || !self.manifest.has_capability("navigation.goto") || plugin_keyboard::builtin_page(page).is_none()
+            !keyboard_event || !self.manifest.has_capability("navigation.goto") || !plugin_keyboard::valid_page(page)
         }) {
-            return Err(fail("goto 只允许键盘事件跳转到已知的内置页面"));
+            return Err(fail("goto 需要键盘事件，目标须是内置页面键或 plugin: 加插件 ID"));
         }
         #[cfg(windows)]
         if output.open_codex_task.as_ref().is_some_and(|task| {
@@ -1229,6 +1285,12 @@ impl Package {
                 || !crate::plugin_status::valid_text(&task.id, 128)
         }) {
             return Err(fail("打开 Codex 会话需要用户点击已授权的 Codex 任务动作"));
+        }
+        #[cfg(windows)]
+        if output.request.as_ref().is_some_and(|request| {
+            !can_request_host_launch || !request.valid(&self.manifest.write_sources)
+        }) {
+            return Err(fail("本机 POST 需要用户点击及匹配的授权动作"));
         }
         let surfaces = self.manifest.surfaces();
         let has = |surface| surfaces.contains(&surface);
@@ -1378,6 +1440,8 @@ struct Job {
     cancelled: Arc<AtomicBool>,
     reading_source: bool,
     action: Option<(String, Values)>,
+    #[cfg(windows)]
+    requires_visible_action: bool,
     is_refresh: bool,
     background_refresh: bool,
     pinned_entry: Option<PinnedEntry>,
@@ -1445,7 +1509,7 @@ pub struct LocalPlugins {
     quota: BTreeMap<String, PluginQuota>,
     status: BTreeMap<String, std::result::Result<(u64, PluginStatus), StatusHealth>>,
     interactions: InteractionState,
-    keyboard_jump: Option<(String, usize)>,
+    keyboard_jump: Option<(String, String)>,
     input_state: Option<crate::input::PluginInputState>,
     #[cfg(windows)]
     device_use: device_use::Monitor,
@@ -2034,7 +2098,7 @@ impl LocalPlugins {
     fn uninstall(&mut self, id: &str, keep: bool) -> Result<()> {
         let record = self.installed(id)?;
         #[cfg(windows)]
-        return source_secrets::with_changes(id, &source_secrets::cleared(record.network()), || {
+        return source_secrets::with_changes(id, &source_secrets::cleared_record(&record), || {
             self.finish_uninstall(id, keep, record)
         });
         #[cfg(not(windows))]
@@ -2185,6 +2249,12 @@ impl LocalPlugins {
             self.tick_device_use(tasks_on, calendar_on, quota_on);
             self.poll_codex_tasks();
         }
+        #[cfg(windows)]
+        for (id, job) in &self.jobs {
+            if job.requires_visible_action && !visible(id) {
+                job.cancelled.store(true, Ordering::Release);
+            }
+        }
         let finished: Vec<_> = self
             .jobs
             .iter()
@@ -2259,7 +2329,7 @@ impl LocalPlugins {
                     status.state == crate::plugin_status::StatusState::Offline
                 }) => {}
                 Ok(Some(Output { card, marker, quota, status, notice, next_refresh_at, pinned, goto, form_reads, .. })) => {
-                    if let Some((event, page)) = job.keyboard_event.zip(goto.as_deref().and_then(plugin_keyboard::builtin_page)) {
+                    if let Some((event, page)) = job.keyboard_event.zip(goto) {
                         self.keyboard_jump = Some((event, page));
                     }
                     #[cfg(windows)]
@@ -2421,12 +2491,17 @@ impl LocalPlugins {
             let action = call.action().map(|(id, form)| (id.to_owned(), form.clone()));
             let is_action = action.is_some();
             let is_refresh = matches!(&call, Call::Refresh);
+            #[cfg(windows)]
+            let requires_visible_action = call.write_action_id().is_some() && self.records[&id].package.as_ref()
+                .is_some_and(|pkg| !pkg.manifest.write_sources.is_empty());
+            #[cfg(windows)]
+            if requires_visible_action && !visible(&id) { continue; }
             let keyboard_event = call.host_event_id(EventName::KeyboardKey).map(str::to_owned);
             let mut r = self.records[&id].clone();
             let today = today.to_owned();
             let interval = r.refresh_interval();
             if cached_source.is_none() {
-                let next = if interval < standard_interval && matches!(r.source_grant(), Some(SourceGrant::Loopback(_))) {
+                let next = if interval < standard_interval && r.source_kind() == Some(SourceKind::Loopback) {
                     let attempt_interval = if visible(&id) { interval } else { standard_interval };
                     RefreshDeadline::loopback(now, attempt_interval, self.next.get(&id))
                 } else {
@@ -2477,6 +2552,15 @@ impl LocalPlugins {
                         let _ = send_fetch.send(fetch);
                         source
                     }
+                    #[cfg(windows)]
+                    (None, Some(SourceGrant::LoopbackActions { url, bearer, .. })) => {
+                        let result = loopback_secret(&plugin_id, *bearer)
+                            .and_then(|token| source_read::read_http(url, token.as_deref(), &worker_cancelled));
+                        match result {
+                            Ok(text) => SourceInput::Ready { text },
+                            Err(_) => SourceInput::Offline,
+                        }
+                    }
                     (None, Some(grant)) => match grant.read(&worker_cancelled) {
                         Ok(text) => SourceInput::Ready { text },
                         Err(_) => SourceInput::Offline,
@@ -2489,7 +2573,7 @@ impl LocalPlugins {
                 let package = r.package.as_ref().unwrap();
                 if matches!(&call, Call::Refresh)
                     && package.manifest.is_status_page()
-                    && matches!(&source, SourceInput::Offline)
+                    && matches!(&source, SourceInput::Offline | SourceInput::OfflineWithReason { .. })
                 {
                     return Ok(Rendered::StatusOffline);
                 }
@@ -2502,8 +2586,10 @@ impl LocalPlugins {
                 let codex_input = codex.as_ref().map(serde_json::to_value).transpose().map_err(|error| error.to_string())?;
                 #[cfg(not(windows))]
                 let codex_input: Option<Value> = None;
+                #[cfg(windows)]
+                let write_action_id = call.write_action_id().map(str::to_owned);
                 let output = package.render_input_with_context(
-                    &r.values, &r.storage, &today, source, call, None, codex_input.as_ref(), worker_entry.as_ref(), input_state.as_ref(), &mut logs,
+                    &r.values, &r.storage, &today, source.clone(), call, None, codex_input.as_ref(), worker_entry.as_ref(), input_state.as_ref(), &mut logs,
                 );
                 if worker_cancelled.load(Ordering::Acquire) {
                     return Err("读取已取消".into());
@@ -2515,9 +2601,27 @@ impl LocalPlugins {
                             logs.push(detail);
                         }
                     }
-                    script_logs.append(&plugin_id, logs);
+                    script_logs.append(&plugin_id, std::mem::take(&mut logs));
                 }
                 let (output, _) = output.map_err(|error| error.to_string())?;
+                #[cfg(windows)]
+                let output = if let Some(request) = &output.request {
+                    let result = match (write_action_id, r.source_grant(), source.ready()) {
+                        (Some(id), Some(SourceGrant::LoopbackActions { url, sources, bearer }), true) => {
+                            let response = loopback_secret(&plugin_id, *bearer).and_then(|token|
+                                source_write::execute(&plugin_id, url, sources, token.as_deref(), request, &worker_cancelled));
+                            let response = response.unwrap_or_else(|err| json!({"error":err.to_string()}));
+                            let call = Call::WriteResult { id, result: response };
+                            package.render_input_with_context(
+                                &r.values, &output.storage, &today, source, call, None, codex_input.as_ref(),
+                                worker_entry.as_ref(), input_state.as_ref(), &mut logs,
+                            ).map(|(output, _)| output).map_err(|e| e.to_string())
+                        }
+                        _ => Err("请先授权本机动作并连接数据源".into()),
+                    };
+                    if !r.from_market { script_logs.append(&plugin_id, logs); }
+                    result?
+                } else { output };
                 #[cfg(windows)]
                 if status_offline {
                     return Ok(Rendered::StatusOffline);
@@ -2544,6 +2648,8 @@ impl LocalPlugins {
                         cancelled,
                         reading_source,
                         action,
+                        #[cfg(windows)]
+                        requires_visible_action,
                         is_refresh,
                         background_refresh,
                         pinned_entry,

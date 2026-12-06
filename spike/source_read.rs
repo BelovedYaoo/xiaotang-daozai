@@ -27,6 +27,8 @@ pub(super) enum SourceGrant {
     File(PathBuf),
     Loopback(String),
     #[cfg(windows)]
+    LoopbackActions { url: String, sources: Vec<super::source_write::WriteSource>, bearer: bool },
+    #[cfg(windows)]
     Https { url: String },
     #[cfg(windows)]
     HttpsSources { hosts: Vec<String>, sources: Vec<super::source_https::NetworkSource> },
@@ -38,6 +40,8 @@ impl SourceGrant {
             Self::File(_) => SourceKind::File,
             Self::Loopback(_) => SourceKind::Loopback,
             #[cfg(windows)]
+            Self::LoopbackActions { .. } => SourceKind::Loopback,
+            #[cfg(windows)]
             Self::Https { .. } | Self::HttpsSources { .. } => SourceKind::Https,
         }
     }
@@ -46,7 +50,9 @@ impl SourceGrant {
         check_cancelled(cancelled)?;
         match self {
             Self::File(path) => read_file(path, cancelled),
-            Self::Loopback(address) => read_http(address, cancelled),
+            Self::Loopback(address) => read_http(address, None, cancelled),
+            #[cfg(windows)]
+            Self::LoopbackActions { .. } => Err(io::Error::other("动作数据源须由宿主读取")),
             #[cfg(windows)]
             Self::Https { .. } | Self::HttpsSources { .. } => Err(io::Error::other("HTTPS 数据源缺少网络配置")),
         }
@@ -64,7 +70,7 @@ pub(super) fn grant_url(raw: &str) -> Result<SourceGrant, String> {
     Ok(SourceGrant::Loopback(url.into()))
 }
 
-fn loopback_url(raw: &str) -> Option<(Url, Vec<SocketAddr>)> {
+pub(super) fn loopback_url(raw: &str) -> Option<(Url, Vec<SocketAddr>)> {
     if raw.len() > 2048 || raw.chars().any(char::is_control) {
         return None;
     }
@@ -97,7 +103,7 @@ fn loopback_url(raw: &str) -> Option<(Url, Vec<SocketAddr>)> {
     ))
 }
 
-fn read_http(raw: &str, cancelled: &AtomicBool) -> io::Result<String> {
+pub(super) fn read_http(raw: &str, token: Option<&str>, cancelled: &AtomicBool) -> io::Result<String> {
     let (url, addresses) = loopback_url(raw).ok_or_else(|| io::Error::other(URL_ERROR))?;
     let agent = ureq::AgentBuilder::new()
         .try_proxy_from_env(false)
@@ -105,12 +111,14 @@ fn read_http(raw: &str, cancelled: &AtomicBool) -> io::Result<String> {
         .resolver(move |_: &str| Ok(addresses.clone()))
         .build();
     check_cancelled(cancelled)?;
-    let response = agent
+    let mut request = agent
         .get(url.as_str())
         .timeout(HTTP_TIMEOUT)
         .set("Accept", "application/json, text/plain")
-        .set("Accept-Encoding", "identity")
-        .call()
+        .set("Accept-Encoding", "identity");
+    let authorization = token.map(|value| format!("Bearer {value}"));
+    if let Some(value) = &authorization { request = request.set("Authorization", value); }
+    let response = request.call()
         .map_err(|_| io::Error::other("本机数据源无法读取"))?;
     if !(200..300).contains(&response.status()) {
         return Err(io::Error::other("本机数据源没有直接返回数据"));

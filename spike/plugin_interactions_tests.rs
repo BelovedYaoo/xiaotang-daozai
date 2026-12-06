@@ -1146,3 +1146,138 @@ fn browser_open_requires_status_page_and_action() {
     assert!(check("tasks", &["card", "action", "browser.open"]).is_err());
     assert!(check("status", &["status.page", "action", "browser.open"]).is_ok());
 }
+
+
+#[cfg(windows)]
+#[test]
+fn loopback_default_address_is_validated_and_never_installs_a_grant() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["permissions"] = json!({"source.read":"loopback"});
+    manifest["loopbackDefaultUrl"] = json!("http://127.0.0.1:39778/status");
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    let host = fixture.host()?;
+    assert!(host.source_grant(ID).is_none());
+    let package = Package::read(&fixture.manifest)?;
+    assert_eq!(package.manifest.loopback_default_url.as_deref(), Some("http://127.0.0.1:39778/status"));
+
+    manifest["loopbackDefaultUrl"] = json!("http://example.com/status");
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    assert!(Package::read(&fixture.manifest).is_err());
+    manifest["loopbackDefaultUrl"] = json!("http://127.0.0.1:39778/status");
+    manifest["permissions"] = json!({"source.read":"file"});
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    assert!(Package::read(&fixture.manifest).is_err());
+    Ok(())
+}
+
+#[test]
+fn sdk_keyboard_action_receives_ordered_pages_and_can_return_a_plugin_target() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["capabilities"].as_array_mut().unwrap().push(json!("navigation.goto"));
+    manifest["events"] = json!(["keyboard.key"]);
+    manifest["keyboardKeys"] = json!(["2"]);
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh() { return {status:{state:"idle",label:"就绪"}} }
+function action() { return refresh() }
+function event(input) {
+  const selected = input.event.pages[Number(input.event.key) - 1];
+  return {...refresh(), goto: selected.id};
+}
+"#)?;
+    let mut host = fixture.host()?;
+    let mut session = plugin_keyboard::Session::new(ID.into());
+    session.send(&mut host, "2", vec![json!({"id":"music","name":"音乐"}),
+        json!({"id":"plugin:example.notes","name":"便签"})]);
+    settle(&mut host);
+    let (token, page) = host.take_keyboard_jump().expect("键盘事件应返回跳转目标");
+    assert!(session.accept(&token));
+    assert_eq!(page, "plugin:example.notes");
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn authorized_visible_click_posts_once_and_displays_the_receipt() -> Result<()> {
+    use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener};
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["permissions"] = json!({"source.read":"loopback","source.write":"loopback"});
+    manifest["writeSources"] = json!([{"key":"device","path":"/change"}]);
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh() {
+  return {status:{state:"idle",label:"就绪",actions:[{id:"send",label:"提交"}]}};
+}
+function action(input) {
+  if (input.action.lastWrite) return {status:{state:"succeeded",label:input.action.lastWrite.body.message}};
+  return {...refresh(),request:{key:"device",method:"POST",body:{enabled:true}}};
+}"#)?;
+    let mut host = fixture.host()?;
+
+    let server = TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}/snapshot", server.local_addr()?);
+    server.set_nonblocking(true)?;
+    let proxy = std::thread::spawn(move || -> std::io::Result<Vec<String>> {
+        let until = Instant::now() + Duration::from_secs(6);
+        let mut methods = Vec::new();
+        while methods.len() < 3 && Instant::now() < until {
+            let (mut stream, _) = match server.accept() {
+                Ok(pair) => pair,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(2));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            methods.push(line.trim().to_owned());
+            let mut content_length = 0;
+            loop {
+                line.clear();
+                if reader.read_line(&mut line)? == 0 || line == "\r\n" { break; }
+                let (name, value) = line.split_once(':').unwrap();
+                if name.eq_ignore_ascii_case("content-length") {
+                    content_length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; content_length];
+            reader.read_exact(&mut body)?;
+            let (status, response) = if methods.last().unwrap().starts_with("POST") {
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"enabled":true}));
+                ("202 Accepted", "{\"message\":\"已收到\"}")
+            } else { ("200 OK", "{}") };
+            write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len())?;
+        }
+        Ok(methods)
+    });
+
+    let sources = serde_json::from_value(manifest["writeSources"].clone())?;
+    host.set_source_grant(ID, Some(SourceGrant::LoopbackActions { url: base, sources, bearer: false }))?;
+    let settle_visible = |host: &mut LocalPlugins, visible: bool| {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            host.tick_features_with_visible_status(true, true, false, TODAY, |_| visible);
+            if host.jobs.is_empty() { break; }
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    settle_visible(&mut host, true);
+    let ctx = egui::Context::default();
+    assert!(host.submit_action(&ctx, ID, revision(&host), ClickTarget::Button(0)));
+    settle_visible(&mut host, false);
+    assert_eq!(shown(&host), "就绪");
+    assert!(host.submit_action(&ctx, ID, revision(&host), ClickTarget::Button(0)));
+    settle_visible(&mut host, true);
+    assert_eq!(shown(&host), "已收到");
+    assert_eq!(proxy.join().unwrap()?, ["GET /snapshot HTTP/1.1", "GET /snapshot HTTP/1.1", "POST /change HTTP/1.1"]);
+    host.set_source_grant(ID, None)?;
+    assert!(host.source_grant(ID).is_none());
+    Ok(())
+}
