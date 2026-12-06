@@ -199,6 +199,9 @@ struct Manifest {
     loopback_bearer: bool,
     #[cfg(windows)]
     #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
+    loopback_default_url: Option<String>,
+    #[cfg(windows)]
+    #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
     network: Option<source_https::Network>,
     #[cfg(windows)]
     #[serde(default, deserialize_with = "present_value", skip_serializing_if = "Option::is_none")]
@@ -468,6 +471,9 @@ enum SourceInput {
     Unconfigured,
     Ready { text: String },
     Offline,
+    #[cfg(windows)]
+    #[serde(rename = "offline")]
+    OfflineWithReason { reason: source_https::SourceFailure },
     #[cfg(windows)]
     #[serde(skip)]
     Multiple(BTreeMap<String, SourceInput>),
@@ -817,6 +823,12 @@ impl Manifest {
         #[cfg(windows)]
         if (m.loopback_bearer || !m.write_sources.is_empty()) && !m.permissions.contains_key(SOURCE_WRITE_PERMISSION) {
             return Err(fail("本机动作目标和凭据需要 source.write 权限"));
+        }
+        #[cfg(windows)]
+        if m.loopback_default_url.as_deref().is_some_and(|url|
+            m.source_kind() != Some(SourceKind::Loopback) || source_read::grant_url(url).is_err())
+        {
+            return Err(fail("loopbackDefaultUrl 需要本机回环读取权限和有效的完整回环地址"));
         }
         if m.settings.len() > 32
             || (!m.settings.is_empty() && !m.capabilities.iter().any(|c| c == "settings"))
@@ -1263,9 +1275,9 @@ impl Package {
         output.storage = storage;
         output.form_reads = form_reads;
         if output.goto.as_deref().is_some_and(|page| {
-            !keyboard_event || !self.manifest.has_capability("navigation.goto") || plugin_keyboard::builtin_page(page).is_none()
+            !keyboard_event || !self.manifest.has_capability("navigation.goto") || !plugin_keyboard::valid_page(page)
         }) {
-            return Err(fail("goto 只允许键盘事件跳转到已知的内置页面"));
+            return Err(fail("goto 需要键盘事件，目标须是内置页面键或 plugin: 加插件 ID"));
         }
         #[cfg(windows)]
         if output.open_codex_task.as_ref().is_some_and(|task| {
@@ -1497,7 +1509,7 @@ pub struct LocalPlugins {
     quota: BTreeMap<String, PluginQuota>,
     status: BTreeMap<String, std::result::Result<(u64, PluginStatus), StatusHealth>>,
     interactions: InteractionState,
-    keyboard_jump: Option<(String, usize)>,
+    keyboard_jump: Option<(String, String)>,
     input_state: Option<crate::input::PluginInputState>,
     #[cfg(windows)]
     device_use: device_use::Monitor,
@@ -2317,7 +2329,7 @@ impl LocalPlugins {
                     status.state == crate::plugin_status::StatusState::Offline
                 }) => {}
                 Ok(Some(Output { card, marker, quota, status, notice, next_refresh_at, pinned, goto, form_reads, .. })) => {
-                    if let Some((event, page)) = job.keyboard_event.zip(goto.as_deref().and_then(plugin_keyboard::builtin_page)) {
+                    if let Some((event, page)) = job.keyboard_event.zip(goto) {
                         self.keyboard_jump = Some((event, page));
                     }
                     #[cfg(windows)]
@@ -2561,7 +2573,7 @@ impl LocalPlugins {
                 let package = r.package.as_ref().unwrap();
                 if matches!(&call, Call::Refresh)
                     && package.manifest.is_status_page()
-                    && matches!(&source, SourceInput::Offline)
+                    && matches!(&source, SourceInput::Offline | SourceInput::OfflineWithReason { .. })
                 {
                     return Ok(Rendered::StatusOffline);
                 }

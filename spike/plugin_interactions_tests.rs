@@ -1150,6 +1150,56 @@ fn browser_open_requires_status_page_and_action() {
 
 #[cfg(windows)]
 #[test]
+fn loopback_default_address_is_validated_and_never_installs_a_grant() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["permissions"] = json!({"source.read":"loopback"});
+    manifest["loopbackDefaultUrl"] = json!("http://127.0.0.1:39778/status");
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    let host = fixture.host()?;
+    assert!(host.source_grant(ID).is_none());
+    let package = Package::read(&fixture.manifest)?;
+    assert_eq!(package.manifest.loopback_default_url.as_deref(), Some("http://127.0.0.1:39778/status"));
+
+    manifest["loopbackDefaultUrl"] = json!("http://example.com/status");
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    assert!(Package::read(&fixture.manifest).is_err());
+    manifest["loopbackDefaultUrl"] = json!("http://127.0.0.1:39778/status");
+    manifest["permissions"] = json!({"source.read":"file"});
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    assert!(Package::read(&fixture.manifest).is_err());
+    Ok(())
+}
+
+#[test]
+fn sdk_keyboard_action_receives_ordered_pages_and_can_return_a_plugin_target() -> Result<()> {
+    let fixture = Fixture::new()?;
+    let mut manifest: Value = serde_json::from_slice(&fs::read(&fixture.manifest)?)?;
+    manifest["capabilities"].as_array_mut().unwrap().push(json!("navigation.goto"));
+    manifest["events"] = json!(["keyboard.key"]);
+    manifest["keyboardKeys"] = json!(["2"]);
+    fs::write(&fixture.manifest, manifest.to_string())?;
+    fs::write(fixture.root.join("main.js"), r#"
+function refresh() { return {status:{state:"idle",label:"就绪"}} }
+function action() { return refresh() }
+function event(input) {
+  const selected = input.event.pages[Number(input.event.key) - 1];
+  return {...refresh(), goto: selected.id};
+}
+"#)?;
+    let mut host = fixture.host()?;
+    let mut session = plugin_keyboard::Session::new(ID.into());
+    session.send(&mut host, "2", vec![json!({"id":"music","name":"音乐"}),
+        json!({"id":"plugin:example.notes","name":"便签"})]);
+    settle(&mut host);
+    let (token, page) = host.take_keyboard_jump().expect("键盘事件应返回跳转目标");
+    assert!(session.accept(&token));
+    assert_eq!(page, "plugin:example.notes");
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
 fn authorized_visible_click_posts_once_and_displays_the_receipt() -> Result<()> {
     use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener};
     let fixture = Fixture::new()?;

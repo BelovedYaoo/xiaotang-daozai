@@ -183,10 +183,13 @@ JS 卡片可用空权限，或申请一个本地只读数据源。材质插件�
 
 - `file` 读取系统选择器选中的一个 UTF-8 文件，拒绝网络盘、目录和重解析路径。数据文件可以在原路径更新。
 - `loopback` 对用户确认的完整地址做 GET，例如 `http://127.0.0.1:8080/status`。支持 `127.0.0.1`、`[::1]` 和 `localhost`，直接连接回环地址，设置 2 秒请求预算，拒绝重定向、URL 账号密码和非回环地址。
+- 清单可用 `"loopbackDefaultUrl":"http://127.0.0.1:39778/status"` 预填回环授权地址。用户可改端口和路径，保存授权后才开始读取。
 - `file` 和 `loopback` 的读取上限均为 128 KiB。
 - `https` · 实验。清单在 `network.hosts` 列出 1 至 4 个完整域名，由用户一次授权 `network.sources` 声明的 1 至 3 个 GET 来源。每个来源使用唯一 `key`，路径和查询串可以用 `{settings.设置键}` 引用清单中声明的设置值，宿主按 UTF-8 百分号编码。旧清单仍可使用 `network.url` 预填单一地址。
 - HTTPS 每次请求都按白名单核对地址，只连接解析出的公网地址，使用 443 端口。每个来源禁用代理和重定向，超时 10 秒，响应最多 256 KiB UTF-8。
+- 自建服务可声明 `"network":{"userUrl":true}`，由用户填写一条完整的 HTTPS 数据源地址。可搭配单份 `network.credential`，授权弹窗显示凭据发送的域名。同域名改路径可继续使用原凭据，更换域名须重新输入。用户选定的地址仅用于这一条 GET，沿用公网、443 端口、证书校验及其余 HTTPS 读取限制。
 - 脚本收到状态和响应文本。路径、地址、密钥及文件和网络操作留在宿主。
+- HTTPS 连接失败时，授权窗口会报告来源及原因。脚本收到 `status:"offline"` 的来源时，还可能收到 `reason:{kind:"http_status",code:403}`，或表示 DNS、必须使用公网地址、超时、连接失败的 `kind`。错误响应正文留在宿主。
 
 每个 HTTPS 来源都可以选择自己的凭据。在 `network.credentials` 声明 1 至 3 个条目，每个条目填写 `id`、给用户看的 `label`、请求头 `header`，有前缀时再填 `prefix`。ID 以英文字母开头，后面可用英文字母、数字、下划线或连字符，最多 40 个字符，忽略大小写后也须唯一。每个 `sources[].credential` 填写大小写完全相同的 ID。多个来源可以复用同一份凭据，省略引用的来源匿名访问。例如一个插件同时展示 DeepSeek 余额与用量时，可让余额来源引用 API Key，用量来源单独引用用户授权的会话令牌。
 
@@ -623,7 +626,7 @@ Windows 状态页可同时声明 `source.read: loopback` 和 `source.write: loop
 - **输入状态**。Windows 的独立状态页或纯常驻插件声明 `input.state` 后，各脚本入口可读 `input.inputState`。首次采样前为 `null`。快照中的 `capsLock`、`numLock`、`scrollLock` 是布尔值。`language` 是当前输入布局的语言标记（如 `zh-CN`），`method` 是输入法显示名，`mode` 的 `native` 和 `alphanumeric` 分别表示本地文字和字母数字模式。这三个字段各自可能为 `null`。
   - 插件启用时取当前快照，前台输入状态或锁定灯变化后自动刷新，连续变化合并成最新值。单独展示输入状态时无需定时器，可搭配 `island.pinned` 常驻。同时声明外部数据源的插件随原有取数节奏读取最新快照。
   - `--plugin-test` 的模拟 JSON 可给出顶层 `inputState` 字段，例如 `{"inputState":{"capsLock":false,"numLock":true,"scrollLock":false,"language":"zh-CN","mode":"alphanumeric","method":"微软拼音"}}`。未提供模拟值时按尚未采样处理。
-- **数字键切页**。独立状态页同时声明 `event`、`navigation.goto`、`events: ["keyboard.key"]` 和 `keyboardKeys: ["1","2"]`。用户点击插件页标题旁的「键盘切页」，岛仔获得焦点后才发送声明过的单个数字 `event:{name,id,at,key}`。收起、失焦、编辑输入、锁屏或按 Esc 时退出。事件可返回 `{goto:"music"}`，只跳到已开启的内置页面。页面键与 `navigation.shortcuts` 一致。
+- **数字键切页**。独立状态页同时声明 `event`、`navigation.goto`、`events: ["keyboard.key"]` 和 `keyboardKeys: ["1","2"]`。用户点击插件页标题旁的「键盘切页」，岛仔获得焦点后才发送声明过的单个数字。事件的 `pages` 按页面管理顺序列出已启用页面的 `id` 和 `name`。事件可返回 `{goto:"music"}` 或 `{goto:"plugin:example.notes"}`，宿主按当前启用页面核对目标。收起、失焦、编辑输入、锁屏或按 Esc 时退出。
 - **拖放并另存**。Windows 的独立状态页或纯常驻插件声明 `file.drop` 和 `fileDrop: {extensions:["xml","srt","csv"]}`。用户把文件放到展开的插件页，宿主将本次文本文件交给 `fileDrop({files,settings})`。每项为 `{name,text}`，不含文件路径。输入最多 8 项，单文件 128 KiB，合计 512 KiB，仅 UTF-8。返回 `{files:[{source:0,text,extension:"xml"}]}`，`source` 按输入从 0 编号。每个输入最多对应一个输出，省略 `extension` 沿用源扩展名。用户确认保存后，岛仔在源文件旁创建新文件，遇到重名自动加入序号。
 - **Codex 任务**。 Windows 的独立状态页或纯常驻插件声明 `codex.tasks`，向用户申请本机任务状态。接入 Hook、读取快照和点击回到会话见 [Codex 任务插件](codex-tasks.md)。
 - **DeepSeek Harness**。通过本机通知来源接入，支持完成提醒、状态卡、审批和答题。[DeepSeek Harness 接入说明](deepseek-harness.md)

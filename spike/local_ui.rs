@@ -94,6 +94,13 @@ impl SourceDialog {
 }
 
 #[cfg(windows)]
+fn source_preset(manifest: &Manifest) -> String {
+    manifest.loopback_default_url.clone()
+        .or_else(|| manifest.network.as_ref()?.url.clone())
+        .unwrap_or_default()
+}
+
+#[cfg(windows)]
 fn source_destination(ui: &mut egui::Ui, source: &source_https::NetworkSource) {
     let host = url::Url::parse(&source.url).ok().and_then(|url| url.host_str().map(str::to_owned));
     let target = format!("{} · {}", host.as_deref().unwrap_or(&source.url), source.key);
@@ -1709,11 +1716,11 @@ impl LocalPlugins {
 
     #[cfg(windows)]
     fn open_source_dialog(&self, ui: &egui::Ui, id: &str) {
+        let manifest = &self.records[id].package.as_ref().unwrap().manifest;
         let url = match self.source_grant(id) {
             Some(SourceGrant::Loopback(url) | SourceGrant::LoopbackActions { url, .. } | SourceGrant::Https { url }) => url.clone(),
-            _ => self.records[id].network().and_then(|network| network.url.clone()).unwrap_or_default(),
+            _ => source_preset(manifest),
         };
-        let manifest = &self.records[id].package.as_ref().unwrap().manifest;
         let mut dialog = SourceDialog {
             plugin: id.to_owned(), url, network: self.records[id].network().cloned(),
             loopback_paths: manifest.write_sources.clone(), loopback_bearer: manifest.loopback_bearer, loopback_token: String::new(),
@@ -1735,6 +1742,7 @@ impl LocalPlugins {
             return;
         };
         let manifest = &self.records[id].package.as_ref().unwrap().manifest;
+        let preset = source_preset(manifest);
         let name = &manifest.name;
         let grant = self.source_grant(id);
         let network = self.records[id].network().cloned();
@@ -1747,6 +1755,11 @@ impl LocalPlugins {
             self.open_source_dialog(ui, id);
             return;
         }
+        let source_failures = self.source_fetch.get(id).into_iter().flat_map(|fetch| fetch.failures());
+        let source_failures: Vec<_> = source_failures.map(|(key, reason)| {
+            let description = reason.description();
+            if key.is_empty() { description } else { format!("{key} · {description}") }
+        }).collect();
         let ctx = ui.ctx().clone();
         let mut pick = false;
         let mut approve = false;
@@ -1806,7 +1819,18 @@ impl LocalPlugins {
                             ui.add(egui::TextEdit::singleline(&mut dialog.url)
                                 .char_limit(2048).desired_width(385.0).hint_text("https://"));
                         }
-                        settings_hint(ui, &crate::tr!("允许的域名 · {}", "Allowed domains · {}"; network.hosts.join("、")));
+                        if network.user_url {
+                            if let Some(domain) = network.source_address(dialog.url.trim()).ok()
+                                .and_then(|url| url.host_str().map(str::to_owned))
+                            {
+                                let hint = if network.credential.is_some() {
+                                    crate::tr!("密钥将发送到 {}", "The key will be sent to {}"; domain)
+                                } else { crate::tr!("将从 {} 读取", "Read from {}"; domain) };
+                                settings_hint(ui, &hint);
+                            }
+                        } else {
+                            settings_hint(ui, &crate::tr!("允许的域名 · {}", "Allowed domains · {}"; network.hosts.join("、")));
+                        }
                         egui::ScrollArea::vertical().max_height((ctx.screen_rect().height() - 245.0).clamp(100.0, 440.0))
                             .show(ui, |ui| source_credentials_ui(ui, network, &mut dialog));
                         let has_credentials = !dialog.secrets.is_empty();
@@ -1815,7 +1839,8 @@ impl LocalPlugins {
                                 else if multiple { crate::tr!("授权读取这些来源", "Grant access to these sources") }
                                 else { crate::tr!("授权读取此地址", "Grant access to this address") };
                             approve = ui.add_enabled((multiple || !dialog.url.trim().is_empty())
-                                && (network.credential.is_none() || dialog.secrets.get("").is_some_and(|input| !input.value.is_empty()))
+                                && (network.credential.is_none() || dialog.secrets.get("").is_some_and(|input|
+                                    !input.value.is_empty() || input.stored && network.same_user_destination(grant, &dialog.url)))
                                 && (network.credentials.is_none() || grant.is_none() || dialog.secrets.values().any(|input| input.clear || !input.value.is_empty())),
                                 egui::Button::new(egui::RichText::new(label).color(Color32::WHITE))
                                     .fill(plugin_accent(ui))).clicked();
@@ -1824,6 +1849,9 @@ impl LocalPlugins {
                 }
                 if !dialog.error.is_empty() {
                     ui.colored_label(warn_color(ui), &dialog.error);
+                }
+                for failure in &source_failures {
+                    ui.colored_label(warn_color(ui), failure);
                 }
                 ui.horizontal(|ui| {
                     if grant.is_some() {
@@ -1876,7 +1904,7 @@ impl LocalPlugins {
                 dialog.load_secrets(!revoke);
                 dialog.result = Some(if revoke { crate::tr!("已撤销授权", "Access revoked") } else { crate::tr!("授权成功", "Access granted") });
                 if revoke {
-                    dialog.url = network.and_then(|network| network.url).unwrap_or_default();
+                    dialog.url = preset;
                 }
             }
             ctx.request_repaint_of(egui::ViewportId::ROOT);

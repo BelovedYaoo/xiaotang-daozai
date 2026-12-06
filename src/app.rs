@@ -4579,6 +4579,15 @@ impl App {
     }
 
     #[cfg(feature="sdk-js")]
+    fn keyboard_page_key(&self, page: usize) -> String {
+        if let Some(key) = PAGE_SHORTCUT_KEYS.get(page) {
+            (*key).into()
+        } else {
+            format!("plugin:{}", self.status_pages[page - PAGE_NAMES.len()].0)
+        }
+    }
+
+    #[cfg(feature="sdk-js")]
     fn handle_plugin_keyboard(&mut self, ctx: &egui::Context, env: &Env, notice_detail: bool) {
         let jump = self.plugins.take_keyboard_jump();
         if !self.open || env.screen_locked || env.fullscreen_hidden || notice_detail || self.is_editing()
@@ -4587,26 +4596,31 @@ impl App {
             self.plugin_keyboard = None;
             return;
         }
-        let Some(session) = self.plugin_keyboard.as_mut() else { return; };
+        let Some(mut session) = self.plugin_keyboard.take() else { return; };
         let focused = ctx.input(|input| input.focused);
         if !session.valid(focused) || self.plugins.keyboard_keys(&session.plugin).is_none()
             || focused && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
-            self.plugin_keyboard = None;
             return;
         }
         if focused {
             let key = ctx.input(|input| input.events.iter().rev()
                 .find_map(crate::sdk_spike::local::plugin_keyboard::digit));
             if let Some(key) = key {
-                session.send(&mut self.plugins, key);
+                let pages = self.navigation_pages().map(|page| serde_json::json!({
+                    "id": self.keyboard_page_key(page),
+                    "name": self.navigation_page_name(page),
+                })).collect();
+                session.send(&mut self.plugins, key, pages);
             }
         }
         let page = jump.and_then(|(token, page)| (focused && session.accept(&token)).then_some(page));
         if session.pending() {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
-        if let Some(page) = page.filter(|&page| self.module_on(page)) {
+        self.plugin_keyboard = Some(session);
+        let target = page.and_then(|id| self.navigation_pages().find(|&page| self.keyboard_page_key(page) == id));
+        if let Some(page) = target {
             self.show_page(page);
         }
     }

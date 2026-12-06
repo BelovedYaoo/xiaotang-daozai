@@ -132,12 +132,13 @@
       "type": "object",
       "properties": {
         "hosts": {
-          "type": "array", "minItems": 1, "maxItems": 4, "uniqueItems": true,
+          "type": "array", "maxItems": 4, "uniqueItems": true,
           "items": {
             "type": "string", "maxLength": 253,
             "pattern": "^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\\.)+[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"
           }
         },
+        "userUrl": {"type": "boolean", "description": "由用户在宿主授权弹窗填写一个完整 HTTPS 数据源。"},
         "url": {"type": "string", "maxLength": 2048, "pattern": "^[Hh][Tt][Tt][Pp][Ss]://"},
         "sources": {
           "description": "每个来源的 key 须唯一。URL 路径和查询串可使用 settings 占位符及 UTC 时间占位符。",
@@ -176,7 +177,17 @@
           }
         }
       },
-      "required": ["hosts"],
+      "allOf": [{
+        "if": {"required": ["userUrl"], "properties": {"userUrl": {"const": true}}},
+        "then": {
+          "properties": {
+            "hosts": {"maxItems": 0},
+            "credential": {"not": {"required": ["exchange"]}}
+          },
+          "not": {"anyOf": [{"required": ["url"]}, {"required": ["sources"]}, {"required": ["credentials"]}]}
+        },
+        "else": {"required": ["hosts"], "properties": {"hosts": {"minItems": 1}}}
+      }],
       "dependentRequired": {"credentials": ["sources"]},
       "not": {"anyOf": [{"required": ["url", "sources"]}, {"required": ["credential", "credentials"]}]},
       "if": {"required": ["sources"], "properties": {"sources": {"contains": {"required": ["credential"]}}}},
@@ -325,6 +336,7 @@
           "path": {"type": "string", "maxLength": 128, "pattern": "^(/[a-zA-Z0-9_-]+)+$"}}}
     },
     "loopbackBearer": {"type": "boolean"},
+    "loopbackDefaultUrl": {"type": "string", "maxLength": 2048, "pattern": "^[Hh][Tt][Tt][Pp]://", "description": "回环读取授权弹窗的预填地址。"},
     "permissions": {
       "type": "object",
       "properties": {
@@ -1072,6 +1084,13 @@
   },
   "allOf": [
     {
+      "if": {"required": ["loopbackDefaultUrl"]},
+      "then": {"properties": {
+        "runtime": {"const": "js"},
+        "permissions": {"required": ["source.read"], "properties": {"source.read": {"const": "loopback"}}}
+      }}
+    },
+    {
       "if": {"properties": {"permissions": {"required": ["source.write"]}}},
       "then": {"required": ["writeSources"], "properties": {
         "runtime": {"const": "js"}, "owner": {"const": "status"},
@@ -1110,7 +1129,8 @@
             "capabilities": {"contains": {"const": "action"}},
             "network": {"not": {"anyOf": [
               {"required": ["url"]}, {"required": ["sources"]},
-              {"required": ["credential"]}, {"required": ["credentials"]}, {"required": ["minRefreshSeconds"]}
+              {"required": ["credential"]}, {"required": ["credentials"]}, {"required": ["minRefreshSeconds"]},
+              {"required": ["userUrl"], "properties": {"userUrl": {"const": true}}}
             ]}}
           }
         }

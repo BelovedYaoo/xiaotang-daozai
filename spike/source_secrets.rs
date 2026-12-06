@@ -90,7 +90,11 @@ impl LocalPlugins {
             let network = record.network().filter(|network| network.accepts(grant.as_ref().unwrap()))
                 .ok_or_else(|| fail("授权范围与插件的 HTTPS 数据源声明不一致"))?;
             if network.credential.is_some() && changes.get("").and_then(Option::as_ref).is_none() {
-                return Err(fail("请输入数据源密钥"));
+                let same_destination = matches!(&grant, Some(SourceGrant::Https { url })
+                    if network.same_user_destination(record.source_grant(), url));
+                if !same_destination || changes.contains_key("") || load_secret(id)?.is_none() {
+                    return Err(fail("请输入数据源密钥"));
+                }
             }
             for (slot, value) in &changes {
                 let (_, credential) = network.credential_slots().find(|(name, _)| *name == slot.as_str())
