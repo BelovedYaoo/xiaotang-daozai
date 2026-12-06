@@ -5,7 +5,7 @@ import time
 
 import hid
 
-from providers import attackshark_x66, compx, mchose
+from providers import attackshark_x66, compx, mchose, royuan
 from providers.base import DeviceStatus, Provider
 from win_hid import V87_PRODUCTS, process_running
 
@@ -1029,7 +1029,11 @@ class _SonixKeyboardStatusProvider(_VerifiedReceiverProvider):
 
     @staticmethod
     def read_battery(device):
+        request = bytes(attackshark_x66.make_request())
+
         def decode(reply):
+            if reply in (request, request[1:]):
+                return None
             if len(reply) == 33 and reply[0] == 0:
                 reply = reply[1:]
             if len(reply) == 32:
@@ -1038,7 +1042,7 @@ class _SonixKeyboardStatusProvider(_VerifiedReceiverProvider):
                     return level, None
             return None
 
-        return _read_interrupt_battery(device, bytes(attackshark_x66.make_request()), decode, timeout=0.5)
+        return _read_interrupt_battery(device, request, decode, timeout=0.5)
 
 
 class AjazzAk980V2Provider(_SonixKeyboardStatusProvider):
@@ -1065,6 +1069,59 @@ class GanssGs3104tProProvider(_SonixKeyboardStatusProvider):
     device_name = "GANSS GS3104T Pro"
     receiver = 0x05AC, 0x024F
     identity_string = "product_string", "gs3104t-pro 2.4g"
+
+
+class GanssEs101tProvider(_SonixKeyboardStatusProvider):
+    # 05AC:024F 由多种设备共用，必须核对原机反馈的产品名。
+    name = "ganss_es101t"
+    device_name = "GANSS ES101T"
+    receiver = 0x05AC, 0x024F
+    identity_string = "product_string", "es101t 2.4g"
+
+
+class ValkyrieVkM5ProProvider(_VerifiedReceiverProvider):
+    name = "valkyrie_vk_m5_pro"
+    device_name = "瓦尔基里 VK M5 PRO"
+    kind = "mouse"
+    receiver = 0x374A, 0xA329
+    usage = royuan.USAGE
+    report_lengths = None, None, royuan.REPORT_LEN
+
+    @staticmethod
+    def read_battery(device):
+        request = bytes(royuan.status_request())
+        if device.send_feature_report(request) != len(request):
+            return None
+        reply = bytes(device.get_feature_report(royuan.REPORT_ID, royuan.REPORT_LEN))
+        if len(reply) == royuan.REPORT_LEN and reply[0] == royuan.REPORT_ID:
+            reply = reply[1:]
+        if (len(reply) == royuan.LENGTH and reply[6] in (2, royuan.KIND_BOTH)
+                and reply[4] == 0 and 1 <= reply[2] <= 100):
+            return reply[2], None
+        return None
+
+
+class GamesirNova2LiteProvider(_VerifiedReceiverProvider):
+    name = "gamesir_nova_2_lite"
+    device_name = "盖世小鸡 启明星2"
+    kind = "gamepad"
+    receiver = 0x3537, 0x1098
+    usage = 0xFF7A, 1
+    interfaces = (2,)
+    report_lengths = 65, 65, None
+
+    @staticmethod
+    def read_battery(device):
+        # 启明星2 的设备信息响应包含固定位置的电量记录，睡眠接收器使用另一 PID。
+        def decode(reply):
+            if len(reply) == 65 and reply[0] == 0:
+                reply = reply[1:]
+            if len(reply) == 64 and reply[16:18] == b"\x04\x02" and reply[18] <= 100:
+                return reply[18], None
+            return None
+
+        request = bytes((0, 1, 1, 0)).ljust(65, b"\0")
+        return _read_interrupt_battery(device, request, decode)
 
 
 class VgnDragonfly3TurboPlusProvider(_VerifiedReceiverProvider):

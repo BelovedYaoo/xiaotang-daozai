@@ -77,6 +77,32 @@ class FakeDevice:
 
 
 class FeedbackReceiversTests(unittest.TestCase):
+    def test_latest_receiver_reports_require_their_own_collection_and_payload(self):
+        cases = [
+            (readers.GanssEs101tProvider, (33, 33, 0), "output",
+             "00 20 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21", "20 01 00 55", 32, 85),
+            (readers.ValkyrieVkM5ProProvider, (0, 0, 65), "feature",
+             "00 F7 00 00 00 00 00 00 08", "00 2C 64 00 00 00 03", 64, 100),
+            (readers.GamesirNova2LiteProvider, (65, 65, 0), "output",
+             "00 01 01 00", "00 01 00 00 00 00 00 00 00 00 00 28 00 00 00 00 00 04 02 48", 65, 72),
+        ]
+        for provider, caps, mode, command, response, size, level in cases:
+            with self.subTest(model=provider.name):
+                selected = row(provider)
+                dev = FakeDevice(caps, [report(response, size)])
+                sample, = self.poll(provider, dev, selected)
+                self.assertEqual(sample.level, level)
+                expected = report(command, caps[2] if mode == "feature" else caps[1])
+                self.assertEqual(dev.writes, [(mode, expected)])
+                wrong = FakeDevice(caps, [report(response, size)])
+                self.assertEqual(self.poll(provider, wrong, {**selected, "usage": 0}), [])
+                self.assertEqual(wrong.opened, [])
+                self.assertEqual(self.poll(provider, FakeDevice(caps, [expected]), selected), [])
+
+        mouse = readers.ValkyrieVkM5ProProvider
+        offline = report("00 2C 64 00 01 00 03", 64)
+        self.assertEqual(self.poll(mouse, FakeDevice((0, 0, 65), [offline]), row(mouse)), [])
+
     def test_rapoo_max_receivers_listen_for_real_report_without_writing(self):
         for pid, name in ((0x1452, "雷柏 VT6 Max"), (0x1421, "雷柏 VT3S Max")):
             sample = bytes.fromhex("07 20 00 D6 06 D6 06 01 53 00 04 84 00 52 46 00 02 03 AE")
