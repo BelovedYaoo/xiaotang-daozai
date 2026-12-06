@@ -12,7 +12,7 @@
   { "vid": "046D", "pid": "C543", "name": "罗技 LIGHTSPEED 接收器" },
   { "vid": "046D", "pid": "C545", "name": "罗技 LIGHTSPEED 接收器" },
   { "vid": "046D", "pid": "C547", "name": "罗技 LIGHTSPEED 接收器", "battery_protocol": "logitech-hidpp-2" },
-  { "vid": "046D", "pid": "C54D", "name": "罗技 LIGHTSPEED 接收器" },
+  { "vid": "046D", "pid": "C54D", "name": "罗技 LIGHTSPEED 接收器", "battery_protocol": "logitech-hidpp-2" },
   { "vid": "046D", "pid": "C53A", "name": "罗技 POWERPLAY 接收器" },
   { "vid": "046D", "pid": "C52F", "name": "罗技 Nano 接收器" },
   { "vid": "046D", "pid": "C521", "name": "罗技 Nano 接收器" },
@@ -91,5 +91,16 @@
   { "vid": "38A6", "pid": "28E9", "name": "狼蛛 AULA SC800 Max 无线接收器" },
   { "vid": "320F", "pid": "706E", "name": "HECATE G3M Pro 2.4G 接收器" },
   { "vid": "093A", "pid": "522C", "name": "093A:522C 2.4G 鼠标接收器" },
-  { "vid": "362D", "pid": "D107", "name": "京东京造 M5 2.4G 接收器" }
+  { "vid": "362D", "pid": "D107", "name": "京东京造 M5 2.4G 接收器" },
+  { "vid": "0B05", "pid": "1A68", "name": "ROG 月刃无线鼠标 2.4G 接收器" },
+  { "vid": "35BB", "pid": "A213", "name": "漫步者 HECATE AIR3 2.4G 接收器" },
+  { "vid": "24AE", "pid": "1464", "name": "雷柏 VT3S V2 2.4G 接收器" },
+  { "vid": "391D", "pid": "1A05", "name": "VGN 蜻蜓 3 大师版+ 2.4G 接收器" },
+  { "vid": "248D", "pid": "5B5F", "name": "狼蛛 SC580SE 2.4G 接收器" },
+  { "vid": "320F", "pid": "5055", "name": "狼蛛 SC900PRO 2.4G 接收器" },
+  { "vid": "1532", "pid": "057A", "name": "雷蛇 BlackShark V3 2.4G 接收器" },
+  { "vid": "374A", "pid": "A329", "name": "瓦尔基里 VK M5 PRO 2.4G 接收器" },
+  { "vid": "3537", "pid": "1098", "name": "盖世小鸡 启明星2 2.4G 接收器" },
+  { "vid": "1D57", "pid": "FA60", "name": "1D57:FA60 2.4G 鼠标接收器" },
+  { "vid": "3837", "pid": "6008", "name": "迈从 V9 系列 2.4G 耳机接收器" }
 ]
