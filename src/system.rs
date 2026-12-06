@@ -991,6 +991,12 @@ pub fn pick_files_for(title:&str,multiple:bool) -> Result<Vec<std::path::PathBuf
     pick_items_for(title,options)
 }
 
+#[cfg(feature = "sdk-js")]
+pub fn pick_plugin_app() -> Result<Option<std::path::PathBuf>> {
+    use windows::Win32::UI::Shell::*;
+    let title = crate::tr!("选择本机应用或快捷方式", "Choose a local app or shortcut");
+    Ok(pick_items_for(title, FOS_FILEMUSTEXIST | FOS_NODEREFERENCELINKS)?.into_iter().next())
+}
 pub fn pick_folder_for(title:&str) -> Result<Option<std::path::PathBuf>> {
     use windows::Win32::UI::Shell::*;
     Ok(pick_items_for(title,FOS_PICKFOLDERS | FOS_PATHMUSTEXIST)?.into_iter().next())

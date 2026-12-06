@@ -69,6 +69,8 @@ pub(super) enum EventName {
     DeviceUse,
     #[serde(rename = "keyboard.key")]
     KeyboardKey,
+    #[serde(rename = "selection.triggered")]
+    SelectionTriggered,
 }
 
 #[derive(Clone, Serialize)]
@@ -119,6 +121,8 @@ pub(super) enum Call {
     HostEvent(EventName, Value),
     #[cfg(windows)]
     WriteResult { id: String, result: Value },
+    #[cfg(windows)]
+    Selection { started: std::time::Instant, text: String },
 }
 
 impl Call {
@@ -178,6 +182,13 @@ impl Call {
                 input["event"] = event;
                 "JSON.stringify(event(__input))"
             }
+            #[cfg(windows)]
+            Self::Selection { text, .. } => {
+                input["event"] = json!({
+                    "name": EventName::SelectionTriggered, "at": chrono::Utc::now().timestamp(), "text": text,
+                });
+                "JSON.stringify(event(__input))"
+            }
         }
     }
 }
@@ -188,6 +199,7 @@ pub(super) struct ScriptNotice {
     id: String,
     title: String,
     body: Option<String>,
+    icon: Option<String>,
 }
 
 impl ScriptNotice {
@@ -197,6 +209,9 @@ impl ScriptNotice {
         }
         if !valid_text(&self.title, 40) {
             return Err(fail("notice.title 需要 1 至 40 个字符，不能只含空白或包含控制字符"));
+        }
+        if self.icon.as_deref().is_some_and(|icon| crate::plugin_setting_catalog::icon_path(icon).is_none()) {
+            return Err(fail("notice.icon 须使用内置画布图标名称"));
         }
         if let Some(body) = &mut self.body {
             if body.chars().any(|ch| ch != '\n' && ch.is_control()) {
@@ -353,6 +368,25 @@ impl InteractionState {
         self.calls.get(id).is_none_or(|queue| queue.len() < MAX_QUEUED_STATUS_ACTIONS)
     }
 
+    #[cfg(windows)]
+    pub(super) fn queue_selection(&mut self, id: String, started: std::time::Instant, text: String) {
+        let queue = self.calls.entry(id).or_default();
+        queue.retain(|call| !matches!(call, Call::Selection { .. }));
+        queue.push_back(Call::Selection { started, text });
+    }
+
+    #[cfg(windows)]
+    pub(super) fn discard_selections(&mut self, active: Option<&str>) {
+        self.calls.retain(|id, queue| {
+            queue.retain(|call| match call {
+                Call::Selection { started, .. } => active == Some(id.as_str())
+                    && started.elapsed() < super::plugin_selection::MAX_AGE,
+                _ => true,
+            });
+            !queue.is_empty()
+        });
+    }
+
     pub(super) fn pop_call(&mut self, id: &str) -> Call {
         let Some(queue) = self.calls.get_mut(id) else {
             return Call::Refresh;
@@ -507,7 +541,7 @@ impl Record {
                 && (self.source_kind().is_none() || self.source_grant().is_some()),
             "status" => {
                 !self.status_page_disabled
-                    && (self.source_kind().is_none() || self.source_grant().is_some())
+                    && (!package.manifest.requires_read_source() || self.source_grant().is_some())
             }
             _ => false,
         }
@@ -607,6 +641,9 @@ impl LocalPlugins {
     }
 
     pub(super) fn queue_host_event(&mut self, id: &str, name: EventName, event: Value) -> bool {
+        if name == EventName::SelectionTriggered {
+            return false;
+        }
         if !self.records.get(id).is_some_and(|record| record.enabled && record.subscribes_to(name)) {
             return false;
         }
@@ -749,6 +786,10 @@ impl LocalPlugins {
                 pinned_elapsed: None,
             };
             live = crate::plugin_canvas_ui::draw_live_with_pet(card, id, canvas, area, theme, options, pet_sheets.clone(), |name, pixels, fit| {
+                #[cfg(windows)]
+                if let Some(key) = crate::plugin_canvas::app_image_key(name) {
+                    return record.launch_apps.get(key)?.texture(ctx, key);
+                }
                 package.canvas_images.get(name)?.texture(ctx, name, pixels, fit)
             });
             if live.timed_out && !record.from_market {
@@ -1087,6 +1128,7 @@ impl LocalPlugins {
                     session: None,
                     markdown: notice.body.unwrap_or_default(),
                     title: Some(notice.title),
+                    icon: notice.icon.as_deref().and_then(crate::plugin_setting_catalog::icon_path),
                     action_label: None,
                     interaction: None,
                 }))
