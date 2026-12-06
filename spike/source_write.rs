@@ -81,7 +81,7 @@ pub(super) fn execute(
         .set("Accept", "application/json").set("Content-Type", "application/json")
         .set("Accept-Encoding", "identity");
     let authorization = token.map(|value| format!("Bearer {value}"));
-    if let Some(value) = &authorization { post = post.set("Authorization", value); }
+    if let Some(value) = &authorization { post = post.set_sensitive("Authorization", value); }
     rate_limit(plugin, Instant::now())?;
     check_cancelled(cancelled)?;
     let response = match post.send_string(&request.body.to_string()) {
@@ -94,6 +94,9 @@ pub(super) fn execute(
         return Err(io::Error::other("本机动作不允许重定向"));
     }
     let text = read_text(response.into_reader(), cancelled, RESPONSE_BYTES)?;
+    if token.is_some_and(|token| super::source_https::contains_secret(&text, token)) {
+        return Err(io::Error::other("本机动作回执包含配对凭据"));
+    }
     let body: Value = serde_json::from_str(&text).map_err(|_| io::Error::other("本机动作回执不是有效 JSON"))?;
     Ok(json!({"status":status, "body":body}))
 }
@@ -105,6 +108,16 @@ mod tests {
 
     #[test]
     fn sends_one_json_post_to_the_granted_loopback_origin() {
+        assert_eq!(write_with_response("test.loopback", r#"{"ok":true}"#).unwrap(), json!({"status":202,"body":{"ok":true}}));
+    }
+
+    #[test]
+    fn keeps_reflected_pairing_tokens_out_of_action_results() {
+        let error = write_with_response("test.private-loopback", r#"{"echo":"example\u002dsecret"}"#).unwrap_err();
+        assert_eq!(error.to_string(), "本机动作回执包含配对凭据");
+    }
+
+    fn write_with_response(plugin: &str, text: &'static str) -> io::Result<Value> {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}/snapshot", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
@@ -128,13 +141,13 @@ mod tests {
             reader.read_exact(&mut body).unwrap();
             assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({"enabled":true}));
             assert!(authorized);
-            write!(stream, "HTTP/1.1 202 Accepted\r\nContent-Length: 11\r\n\r\n{{\"ok\":true}}").unwrap();
+            write!(stream, "HTTP/1.1 202 Accepted\r\nContent-Length: {}\r\n\r\n{text}", text.len()).unwrap();
         });
         let request = WriteRequest { key: "action".into(), method: "POST".into(), body: json!({"enabled":true}) };
         let sources = [WriteSource { key: "action".into(), path: "/v1/actions".into() }];
-        let result = execute("test.loopback", &address, &sources, Some("example-secret"), &request, &AtomicBool::new(false)).unwrap();
-        assert_eq!(result, json!({"status":202,"body":{"ok":true}}));
+        let result = execute(plugin, &address, &sources, Some("example-secret"), &request, &AtomicBool::new(false));
         server.join().unwrap();
+        result
     }
 
     #[test]

@@ -445,7 +445,7 @@ fn fetch_error(error: ureq::Error) -> io::Error {
     io::Error::other(failure)
 }
 
-fn contains_secret(text: &str, secret: &str) -> bool {
+pub(super) fn contains_secret(text: &str, secret: &str) -> bool {
     fn matches(value: &Value, secret: &str) -> bool {
         match value {
             Value::String(text) => text.contains(secret),
