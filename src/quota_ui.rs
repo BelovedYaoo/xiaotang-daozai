@@ -312,7 +312,7 @@ fn draw_antigravity_windows(c: &Card, snapshot: &Snapshot, colors: [Color32; 2])
     let rings = snapshot.rings();
     let now = chrono::Local::now();
     for (i, window) in details.groups.iter().flat_map(|group| &group.windows).take(4).enumerate() {
-        let y = 83.0 + i as f32 * 18.0;
+        let y = 83.0 + i as f32 * 21.0;
         let color = if window.remaining_pct == Some(0.0) || window.remaining_amount == Some(0.0) {
             Color32::from_rgb(255, 166, 77)
         } else {
@@ -322,7 +322,7 @@ fn draw_antigravity_windows(c: &Card, snapshot: &Snapshot, colors: [Color32; 2])
         c.circle(159.0, y - 4.0, 2.5, color);
         c.text(168.0, y, &c.fit(&quota::display_label(&window.label), 11.0, W::Semibold, 116.0), 11.0, W::Semibold, theme::WHITE, H::Left);
         c.text(355.0, y, &c.fit(&antigravity_value(window), 11.0, W::Semibold, 67.0), 11.0, W::Semibold, theme::WHITE, H::Right);
-        c.text(168.0, y + 10.0, &c.fit(&reset_text(window.reset, &now), 8.0, W::Regular, 187.0), 8.0, W::Regular, theme::GRAY, H::Left);
+        c.text(168.0, y + 9.0, &c.fit(&reset_text(window.reset, &now), 8.0, W::Regular, 187.0), 8.0, W::Regular, theme::GRAY, H::Left);
     }
     true
 }
@@ -346,7 +346,7 @@ fn draw_plugin_quota(c:&Card,name:&str,quota:&crate::quota_plugin::PluginQuota){
     let now=chrono::Local::now();
     let compact = quota.windows.len() == 4;
     for (i,window) in quota.windows.iter().enumerate(){
-        let y=83.0+i as f32*if compact {18.0}else{23.0};
+        let y=83.0+i as f32*if compact {21.0}else{23.0};
         let value=window.value_text();
         let value_width=112.0;
         let preferred_size=if compact {13.0}else{15.0};
@@ -357,7 +357,7 @@ fn draw_plugin_quota(c:&Card,name:&str,quota:&crate::quota_plugin::PluginQuota){
         c.text(157.0,y,&c.fit(&window.label,11.0,W::Semibold,label_width.max(0.0)),11.0,W::Semibold,theme::WHITE,H::Left);
         c.text(355.0,y,&shown,value_size,W::Semibold,color,H::Right);
         if window.reset_at.is_some(){
-            let offset = if compact { 10.0 } else { 12.0 };
+            let offset = if compact { 9.0 } else { 12.0 };
             let size = if compact { 8.0 } else { 9.0 };
             c.text(157.0,y+offset,&c.fit(&reset_text(window.reset_at,&now),size,W::Regular,197.0),size,W::Regular,theme::GRAY,H::Left);
         }
@@ -367,7 +367,11 @@ fn draw_plugin_quota(c:&Card,name:&str,quota:&crate::quota_plugin::PluginQuota){
     }
     if let Some(at)=quota.expires_at.and_then(|at|chrono::DateTime::from_timestamp(at,0)){
         let text=crate::tr!("{} 到期", "Expires {}";at.with_timezone(&chrono::Local).format("%Y/%-m/%-d %H:%M"));
-        c.text(157.0,if compact{159.0}else{154.0},&c.fit(&text,9.0,W::Regular,197.0),9.0,W::Regular,theme::GRAY,H::Left);
+        if compact {
+            c.text(103.0, 154.0, &c.fit(&text, 9.0, W::Regular, 130.0), 9.0, W::Regular, theme::GRAY, H::Center);
+        } else {
+            c.text(157.0,154.0,&c.fit(&text,9.0,W::Regular,197.0),9.0,W::Regular,theme::GRAY,H::Left);
+        }
     }
 }
 fn snapshot_details(snapshot:&Snapshot)->String{
