@@ -4349,7 +4349,8 @@ impl App {
                     if let Some(x) = layout.x[slot] {
                         let x = local_cx + x;
                         let width = layout.widths[slot];
-                        if c.live && c.rect(x - width / 2.0, 4.0, width, 22.0).intersect(c.painter.clip_rect()).is_positive() {
+                        let height = display.content_height(false);
+                        if c.live && c.rect(x - width / 2.0, (BAR_H - height) / 2.0, width, height).intersect(c.painter.clip_rect()).is_positive() {
                             self.visible_plugin_pins.push(index);
                         }
                         if let Some(rect) = display.entry_rect(&c, x, 15.0, width, false) {

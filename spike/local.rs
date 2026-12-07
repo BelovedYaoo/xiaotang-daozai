@@ -1265,6 +1265,7 @@ impl Package {
         }
         if self.manifest.has_capability("island.pinned") && self.manifest.supports_canvas_images() {
             input["supports_pinned_side_canvas"] = Value::Bool(true);
+            input["pinned_canvas_max_height"] = json!(crate::plugin_canvas::PINNED_MAX_HEIGHT);
         }
         if let Some(codex) = codex.filter(|_| self.manifest.has_capability("codex.tasks")) {
             input["codexTasks"] = codex.clone();
@@ -1274,6 +1275,9 @@ impl Package {
         }
         if self.manifest.has_capability("quota.read") {
             input["quotaAccounts"] = json!(quota_accounts.unwrap_or_default());
+        }
+        if self.manifest.has_capability("quota.source") {
+            input["quota_max_windows"] = json!(crate::quota_plugin::MAX_WINDOWS);
         }
         let launch_apps = launch_apps.filter(|_| self.manifest.has_capability("apps.launch"));
         if self.manifest.has_capability("apps.launch") {
