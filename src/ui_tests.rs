@@ -12737,3 +12737,45 @@ fn resident_power_is_optional_sorted_and_persisted() {
     assert_eq!(loaded.performance_metrics, mask);
     assert_eq!(loaded.performance_metric_order, vec![Metric::GpuPower, Metric::CpuPower]);
 }
+
+#[test]
+fn expand_speed_controls_hover_and_animation_in_both_visibility_modes() {
+    use crate::model::ExpandSpeed;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    for avoiding in [false, true] {
+        let timing = |speed| {
+            let mut h = H::new();
+            h.app.settings.expand_speed = speed;
+            h.app.settings.browser_minimal = avoiding;
+            h.browser_at_top = Some(avoiding);
+            for _ in 0..60 {
+                h.frame(vec![]);
+            }
+            let pointer = Pos2::new(WIN_W / 2.0, if avoiding { 2.0 } else { 12.0 });
+            let mut start = None;
+            for frame in 1..100 {
+                h.hover(pointer, 1.0 / 60.0);
+                if h.app.debug_state().1 {
+                    start.get_or_insert(frame);
+                }
+                if h.app.progress() > 0.95 {
+                    let start = start.expect("达到展开进度前应接受悬停");
+                    return (start, frame - start);
+                }
+            }
+            panic!("停留后应展开");
+        };
+        let fast = timing(ExpandSpeed::Fast);
+        let standard = timing(ExpandSpeed::Standard);
+        let gentle = timing(ExpandSpeed::Gentle);
+        assert_eq!(fast.0, 1, "{avoiding:?}");
+        assert!(fast.0 < standard.0 && standard.0 < gentle.0, "{fast:?} {standard:?} {gentle:?}");
+        assert!(fast.1 < standard.1 && standard.1 < gentle.1, "{fast:?} {standard:?} {gentle:?}");
+    }
+    let _h = H::new();
+    let mut settings = crate::model::Settings::load();
+    assert_eq!(settings.expand_speed, ExpandSpeed::Standard);
+    settings.expand_speed = ExpandSpeed::Gentle;
+    settings.save();
+    assert_eq!(crate::model::Settings::load().expand_speed, ExpandSpeed::Gentle);
+}
