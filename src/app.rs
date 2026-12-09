@@ -99,9 +99,6 @@ pub(crate) const PAGE_SHORTCUT_KEYS: [&str; PAGE_NAMES.len()] = [
 pub(crate) const PAGE_SETTINGS_TABS: [usize; 11] = [1,2,3,5,4,7,11,8,12,15,crate::extras::SETTINGS_TAB_WIRELESS];
 
 // ---------- 动效参数 ----------
-/// 悬停意图缓冲：光标停留这么久才真正展开（期间药丸轻微胀大作为反馈），防误触。
-const HOVER_INTENT: f64 = 0.20;
-const MINIMAL_HOVER_INTENT: f64 = 0.40;
 /// 移开后等待多久开始收起；这段时间内回来不会收。
 const LEAVE_DELAY: f64 = 0.12;
 const PAGE_EDGE_OVERLAP: f32 = 8.0;
@@ -1910,7 +1907,7 @@ impl App {
 
     fn expand_page(&mut self) {
         self.open=true;
-        self.w.tune(OPEN_W.0,OPEN_W.1);self.h.tune(OPEN_H.0,OPEN_H.1);
+        self.tune_opening();
         self.w.target=PW;self.h.target=self.expanded_height();
     }
     pub(crate) fn window_layout(&self)->std::sync::MutexGuard<'_,crate::settings_window::State>{
@@ -3674,7 +3671,7 @@ impl App {
     pub(crate) fn reveal_unread(&mut self){
         self.notice=None;
         self.open=true; self.forced_open_until=self.t+4.0;
-        self.w.tune(OPEN_W.0,OPEN_W.1);self.h.tune(OPEN_H.0,OPEN_H.1);
+        self.tune_opening();
         self.w.target=PW;self.h.target=self.expanded_height();
     }
     fn notice_rect(&self,panel:Rect)->Option<Rect>{
@@ -4091,6 +4088,13 @@ impl App {
         self.drag_lift.vel=self.drag_lift.vel.max(4.0);
     }
 
+    fn tune_opening(&mut self) {
+        let rate = self.settings.expand_speed.motion_rate();
+        // 保持阻尼比，等比例调整刚度和阻尼带来的展开速度。
+        self.w.tune(OPEN_W.0 * rate * rate, OPEN_W.1);
+        self.h.tune(OPEN_H.0 * rate * rate, OPEN_H.1);
+    }
+
     /// 悬停状态机：意图缓冲 → 弹簧展开 → 离开延迟 → 临界阻尼收起；全程可打断。
     fn morph(&mut self, want: bool, inside: bool, t: f64, dt: f32) {
         let (bw, bh) = self.base_size();
@@ -4113,11 +4117,10 @@ impl App {
         } else if want {
             self.leave_since = None;
             let since = *self.hover_since.get_or_insert(t);
-            let intent=if self.effective_minimal() {MINIMAL_HOVER_INTENT}else{HOVER_INTENT};
+            let intent = self.settings.expand_speed.hover_delay(self.effective_minimal());
             if !self.open && (self.drag_hot || t - since >= intent) {
                 self.open = true;
-                self.w.tune(OPEN_W.0, OPEN_W.1);
-                self.h.tune(OPEN_H.0, OPEN_H.1);
+                self.tune_opening();
                 self.w.target = PW;
                 self.h.target = self.expanded_height();
                 if self.drag_hot {

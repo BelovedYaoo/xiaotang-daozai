@@ -362,6 +362,30 @@ impl App {
         if self.notice.as_ref().is_some_and(|a|a.health()==Some(kind)){self.notice=None;}
         if self.hud_notice.as_ref().is_some_and(|a|a.health()==Some(kind)){self.hud_notice=None;}
     }
+    #[cfg(windows)]
+    fn mcp_settings(&mut self, ui: &mut egui::Ui) {
+        settings_label(ui, crate::tr!("AI 接入（MCP）", "AI access (MCP)"));
+        settings_card(ui, |ui| {
+            setting_row(ui, crate::tr!("添加待办与提醒", "Add tasks and reminders"), "", &mut self.settings.mcp.todo_write);
+            ui.separator();
+            setting_row(ui, crate::tr!("查询日程", "Read calendar events"), "", &mut self.settings.mcp.calendar_read);
+            ui.separator();
+            setting_row(ui, crate::tr!("控制专注计时", "Control the focus timer"), "", &mut self.settings.mcp.focus_control);
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button(crate::tr!("复制 MCP 配置", "Copy MCP configuration")).clicked() {
+                    ui.ctx().copy_text(crate::mcp::client_config(false));
+                    self.say(crate::tr!("已复制 MCP 配置", "MCP configuration copied"));
+                }
+                if ui.button(crate::tr!("复制 Codex 配置", "Copy Codex configuration")).clicked() {
+                    ui.ctx().copy_text(crate::mcp::client_config(true));
+                    self.say(crate::tr!("已复制 Codex 配置", "Codex configuration copied"));
+                }
+            });
+            settings_hint(ui, crate::tr!("在本机 AI 客户端添加配置后，保持岛仔运行。", "Add the configuration to your local AI client and keep Daozai running."));
+        });
+    }
+
     pub(crate) fn phase_secs(&self, phase: Phase) -> f32 {
         (match phase {
             Phase::Focus => self.settings.focus_minutes,
@@ -2669,7 +2693,21 @@ impl App {
                                     .color(settings_color(ctx, Color32::from_rgb(238,181,91), Color32::from_rgb(139,88,12)))).wrap());
                             }
                         });
+                        settings_card(ui, |ui| {
+                            use crate::model::ExpandSpeed;
+                            settings_control_row_right(ui, crate::tr!("展开速度", "Expansion speed"), |ui| {
+                                let speeds = [
+                                    (ExpandSpeed::Fast, crate::tr!("快速", "Fast")),
+                                    (ExpandSpeed::Standard, crate::tr!("标准", "Standard")),
+                                    (ExpandSpeed::Gentle, crate::tr!("舒缓", "Gentle")),
+                                ];
+                                settings_segmented(ui, &mut self.settings.expand_speed, &speeds, 64.0);
+                            });
+                            settings_hint(ui, crate::tr!("调整悬停等待和展开动画，自动避让时也生效。", "Adjust the hover delay and expansion animation, including during auto-avoid."));
+                        });
                         self.avoidance.settings(ui,&mut self.settings);
+                        #[cfg(windows)]
+                        self.mcp_settings(ui);
                         ui.add_space(8.0);
                         settings_card(ui,|ui|{
                             settings_advanced(ui,"settings-general-advanced",|ui|{

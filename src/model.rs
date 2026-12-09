@@ -368,6 +368,9 @@ pub struct Settings {
     pub minimal: bool,
     pub mouse_passthrough_key: MousePassthroughKey,
     pub browser_minimal: bool,
+    pub expand_speed: ExpandSpeed,
+    #[cfg(windows)]
+    pub mcp: crate::mcp::Permissions,
     pub avoid_browsers: bool,
     pub avoid_apps: Vec<(String,String)>,
     pub visible_pages: [bool; 11],
@@ -474,7 +477,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { display_id: String::new(), language: Language::default(), auto_update: false, skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_key: Default::default(), browser_minimal: false, avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true,true,true,true,true,true,true,true,true,false,true], hidden_settings_pages: [false; 11], page_order: [0,1,2,3,4,5,6,7,8,9,10], plugin_page_order: Vec::new(), show_page_shortcuts: true, hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: true, performance_bar: Default::default(), performance_metrics: 7, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, input_language_hud: true, bluetooth_notifications: true, show_bluetooth:true, bluetooth_pinned:Vec::new(), bluetooth_resident_style:0, bluetooth_resident_custom:false, bluetooth_battery_notifications:true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, notification_preview:false, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyric_delay_ms:-350, hide_fullscreen: true, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
+        Self { display_id: String::new(), language: Language::default(), auto_update: false, skin: Skin::Classic, island_shape: IslandShape::Notch, glass_blur: true, island_size: 100, island_offset: 0, oled_shift: false, dock: Dock::Top, settings_theme: Default::default(), pet: true, minimal: false, mouse_passthrough_key: Default::default(), browser_minimal: false, expand_speed: ExpandSpeed::Standard, #[cfg(windows)] mcp: Default::default(), avoid_browsers: true, avoid_apps: Vec::new(), visible_pages: [true,true,true,true,true,true,true,true,true,false,true], hidden_settings_pages: [false; 11], page_order: [0,1,2,3,4,5,6,7,8,9,10], plugin_page_order: Vec::new(), show_page_shortcuts: true, hide_page_arrows: false, show_clock: true, resident_date: ResidentDate::Off, show_battery: true, show_weather: true, show_performance: true, performance_bar: Default::default(), performance_metrics: 7, performance_temperature: false, performance_metric_order: Vec::new(), performance_view: Default::default(), clock_12h: false, clock_period: 0, clock_seconds: false, resident_order: Vec::new(), system_hud: true, input_language_hud: true, bluetooth_notifications: true, show_bluetooth:true, bluetooth_pinned:Vec::new(), bluetooth_resident_style:0, bluetooth_resident_custom:false, bluetooth_battery_notifications:true, read_notifications:false, wechat_notifications:false, wecom_notifications:false, feishu_notifications:false, dingtalk_notifications:false, wechat_tray_open:false, wechat_wake_method:Default::default(), wechat_wake_shortcut:String::new(), qq_only:false, notification_preview:false, notifications: true, system_notify: true, sound: false, lyrics_enabled:true, island_lyrics:false, island_lyric_style:true, expanded_lyric_style:true, lyric_delay_ms:-350, hide_fullscreen: true, fullscreen_game_guard: true, show_tray_shortcut: false, exclude_from_capture: false, avoid_top_bar: true, top_bar_on_top: false, focus_minutes: 25, rest_minutes: 5, water_minutes: 45, serving_ml: 250, water_start: 9, water_end: 22, sit_remind: true, sit_minutes: 60, lunch_rest: true, lunch_start: 720, lunch_end: 810, mail_enabled: true, mail_sync_operations:false, mail_code_only_notifications: false, mail_code: true, mail_code_popup: false, mail_code_hide_seconds:60, mail_interval: 120, mail_ics: 15, ignored_mail_events: Vec::new(), calendar_prompt: true, calendar_auto_sync: true, clipboard_history: true, weather_city: String::new(), weather_position: None, weather_saved: Vec::new(), render_compat: false, render_compat_reason: String::new() }
     }
 }
 
@@ -546,6 +549,13 @@ impl Settings {
                 "minimal" => s.minimal = v == "1" || v.eq_ignore_ascii_case("true"),
                 "mouse_passthrough_key" => s.mouse_passthrough_key = MousePassthroughKey::parse(&v),
                 "browser_minimal" => s.browser_minimal = v == "1",
+                "expand_speed" => s.expand_speed = ExpandSpeed::from_key(&v),
+                #[cfg(windows)]
+                "mcp_todo_write" => s.mcp.todo_write = v == "1",
+                #[cfg(windows)]
+                "mcp_calendar_read" => s.mcp.calendar_read = v == "1",
+                #[cfg(windows)]
+                "mcp_focus_control" => s.mcp.focus_control = v == "1",
                 "avoid_browsers" => s.avoid_browsers = v != "0",
                 "avoid_apps" => s.avoid_apps = serde_json::from_str(&v).unwrap_or_default(),
                 "resident_order" => s.resident_order = crate::bar_layout::ResidentItem::parse_order(&v),
@@ -696,6 +706,13 @@ impl Settings {
                 ("minimal".into(), if self.minimal { "1".to_string() } else { "0".to_string() }),
                 ("mouse_passthrough_key".into(), self.mouse_passthrough_key.name().into()),
                 ("browser_minimal".into(), (self.browser_minimal as u8).to_string()),
+                ("expand_speed".into(), self.expand_speed.key().into()),
+                #[cfg(windows)]
+                ("mcp_todo_write".into(), (self.mcp.todo_write as u8).to_string()),
+                #[cfg(windows)]
+                ("mcp_calendar_read".into(), (self.mcp.calendar_read as u8).to_string()),
+                #[cfg(windows)]
+                ("mcp_focus_control".into(), (self.mcp.focus_control as u8).to_string()),
                 ("avoid_browsers".into(), (self.avoid_browsers as u8).to_string()),
                 ("avoid_apps".into(), serde_json::to_string(&self.avoid_apps).unwrap_or_default()),
                 ("visible_pages".into(), self.visible_pages.iter().map(|enabled|if *enabled {'1'}else{'0'}).collect()),
@@ -783,6 +800,50 @@ impl Settings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExpandSpeed {
+    Fast,
+    #[default]
+    Standard,
+    Gentle,
+}
+
+impl ExpandSpeed {
+    fn from_key(key: &str) -> Self {
+        match key {
+            "fast" => Self::Fast,
+            "gentle" => Self::Gentle,
+            _ => Self::Standard,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::Fast => "fast",
+            Self::Standard => "standard",
+            Self::Gentle => "gentle",
+        }
+    }
+
+    pub(crate) fn hover_delay(self, minimal: bool) -> f64 {
+        match (self, minimal) {
+            (Self::Fast, _) => 0.0,
+            (Self::Standard, false) => 0.20,
+            (Self::Standard, true) => 0.40,
+            (Self::Gentle, false) => 0.45,
+            (Self::Gentle, true) => 0.75,
+        }
+    }
+
+    pub(crate) fn motion_rate(self) -> f32 {
+        match self {
+            Self::Fast => 1.4,
+            Self::Standard => 1.0,
+            Self::Gentle => 0.70,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct TodoItem {
     pub text: String,
@@ -795,6 +856,7 @@ pub struct TodoItem {
     pub repeat: u8,
     /// 每周重复：当天已提醒的日期，第二天自动重新提醒。
     pub reminded_on: Option<String>,
+    pub request_id: Option<String>,
 }
 
 pub const WEEKDAY_NAMES: [&str; 7] = ["一", "二", "三", "四", "五", "六", "日"];
@@ -910,6 +972,8 @@ impl TodoList {
                 // 每周重复的标记写成 `r<星期位>`（旧版本读到会当作未完成的普通待办）。
                 let mut parts = line.splitn(3, '|');
                 let flag = parts.next().unwrap_or("o");
+                let (request_id, flag) = flag.strip_prefix("@mcp:").and_then(|rest| rest.split_once(':'))
+                    .map_or((None, flag), |(id, flag)| (Some(id.to_owned()), flag));
                 let plain_flag = flag.strip_prefix("@plain:");
                 let flag = plain_flag.unwrap_or(flag);
                 let when = parts.next().unwrap_or("-");
@@ -934,6 +998,7 @@ impl TodoList {
                     reminded: repeat == 0 && reminded_field == "1",
                     reminded_on: (repeat != 0 && reminded_field.len() == 10).then_some(reminded_field),
                     done_on: done.then(|| when.to_string()),
+                    request_id,
                 });
             }
         }
@@ -941,12 +1006,13 @@ impl TodoList {
     }
 
     pub fn save(&self) {
-        let body = self.serialize();
-        let path = config_dir().join("todo.txt");
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let _ = atomic_write(&path, body.as_bytes());
+        let _ = self.try_save();
+    }
+
+    pub(crate) fn try_save(&self) -> std::io::Result<()> {
+        let dir = config_dir();
+        fs::create_dir_all(&dir)?;
+        atomic_write(&dir.join("todo.txt"), self.serialize().as_bytes())
     }
 
     pub fn serialize(&self) -> String {
@@ -961,10 +1027,14 @@ impl TodoList {
                 };
                 let text = i.text.replace(['\n', '\r'], " ");
                 let reminded = if i.is_repeating() { i.reminded_on.clone().unwrap_or_else(|| "0".into()) } else { (i.reminded as u8).to_string() };
-                match &i.due {
+                let line = match &i.due {
                     Some(due) => format!("{state}|@due:{due}|{reminded}|{text}\n"),
                     None if text.trim_start().starts_with("@due:") => format!("@plain:{state}|{text}\n"),
                     None => format!("{state}|{text}\n"),
+                };
+                match &i.request_id {
+                    Some(id) => format!("@mcp:{id}:{line}"),
+                    None => line,
                 }
             })
             .collect()

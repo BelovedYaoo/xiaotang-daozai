@@ -16,6 +16,8 @@ struct Shell {
     app: App,
     #[cfg(all(windows, feature = "sdk-js"))]
     desktop_snow: daozai::christmas_desktop::DesktopSnow,
+    #[cfg(windows)]
+    mcp: daozai::mcp::Host,
     t0: Instant,
     interaction_interval: Duration,
     #[cfg(windows)]
@@ -367,6 +369,8 @@ impl Shell {
             app,
             #[cfg(all(windows, feature = "sdk-js"))]
             desktop_snow: Default::default(),
+            #[cfg(windows)]
+            mcp: Default::default(),
             t0: Instant::now(),
             interaction_interval: daozai::display_layout::DEFAULT_INTERACTION_INTERVAL,
             #[cfg(windows)]
@@ -995,6 +999,8 @@ impl eframe::App for Shell {
                 out = Some(draw());
             });
         let Some(out) = out else { return };
+        #[cfg(windows)]
+        self.mcp.poll(&mut self.app, ctx, env.screen_locked);
         #[cfg(windows)]
         if !self.app.settings.dock.is_side() && self.next_horizontal_width(ctx.pixels_per_point()) != self.horizontal_width {
             ctx.request_repaint();
@@ -1708,6 +1714,16 @@ mod open_path_tests {
 }
 
 fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--mcp") {
+        return match daozai::mcp::run_stdio() {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("岛仔 MCP：{error}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     #[cfg(all(windows, feature = "sdk-js"))]
     if std::env::args_os().nth(1).is_some_and(|arg| arg == "--codex-task-hook") {
         daozai::sdk_spike::codex_tasks::run_hook();
