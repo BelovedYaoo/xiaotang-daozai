@@ -636,6 +636,8 @@ Windows 独立状态页声明 `action`、`"permissions":{"source.write":"https"}
 
 Windows 独立状态页同时声明 `action` 和 `apps.launch`。用户在插件所属设置页添加本机 EXE，或指向本机 EXE 且没有启动参数的快捷方式。每个插件最多授权 8 个应用。脚本从 `input.localApps` 得到 `[{id,name,image}]`，其中 `image` 可直接作为状态页画布的图标引用。点击动作可返回 `{launchApp:id}`。路径、命令行和选择器由宿主管理，撤销授权或更新插件后需重新选择。用户填写的 HTTPS 链接可使用 `browser.open`，由岛仔确认目标后交给默认浏览器。
 
+`appearance.christmas` 仅供内置的圣诞桌面插件声明。脚本使用状态页和设置，桌面渲染器由岛仔随插件启停，岛体积雪由岛仔绘制。
+
 #### 读取内置 AI 额度
 
 独立状态页声明 `quota.read` 后，用户可以在插件设置里逐个授权 AI 额度账号。只有获授权的账号会出现在 `input.quotaAccounts`。每项包括 `name`、`provider`、`snapshot`、`stale` 和 `reason`，未获授权时列表为空。快照包括宿主已有的 `plan`、`windows`、`extra`、`at` 和可选的中转额度明细 `relay`。`reason` 可为 `paused`、`stale`、`pending`、`unavailable` 或 `null`。`quota.read` 只读取现有快照，插件权限不包含刷新账号或读取凭据。

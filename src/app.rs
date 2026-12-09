@@ -2544,6 +2544,11 @@ impl App {
     // ---------------------------------------------------------------
     // 每帧入口
     // ---------------------------------------------------------------
+    #[cfg(all(windows, feature = "sdk-js"))]
+    pub fn christmas_desktop_enabled(&self) -> bool {
+        self.plugins.christmas_effects().0
+    }
+
     pub fn frame(&mut self, ui: &mut egui::Ui, win: Rect, env: &Env) -> FrameOut {
         let ctx = ui.ctx().clone();
         #[cfg(feature="sdk-js")]
@@ -3038,6 +3043,10 @@ impl App {
             painter.line_segment([center-along*length,center+along*length],egui::Stroke::new(2.5,Color32::from_white_alpha((210.0*strength) as u8)));
         }
         let center_guide=self.paint_center_rim(&painter, body, panel, flare, flare_h, radius, env.screen);
+        #[cfg(all(windows, feature = "sdk-js"))]
+        if !env.fullscreen_hidden && !env.screen_locked && self.plugins.christmas_effects().1 {
+            crate::christmas_desktop::paint_island(&painter, panel, radius);
+        }
         let content_from=crate::skin_paint::shape_count(&ctx,layer);
 
         // 内容只随形体「揭开」：不缩放，按面板裁剪，到 55% 才开始淡入
