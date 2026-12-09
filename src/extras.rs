@@ -2354,6 +2354,10 @@ impl App {
                     #[cfg(feature="sdk-js")]
                     if let Some((id, _)) = plugin {
                         self.plugins.standalone_settings(ui, id);
+                        #[cfg(windows)]
+                        if id == crate::christmas_desktop::PLUGIN_ID {
+                            self.christmas_settings(ui);
+                        }
                         return;
                     }
                     #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]

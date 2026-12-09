@@ -12737,3 +12737,77 @@ fn resident_power_is_optional_sorted_and_persisted() {
     assert_eq!(loaded.performance_metrics, mask);
     assert_eq!(loaded.performance_metric_order, vec![Metric::GpuPower, Metric::CpuPower]);
 }
+
+#[cfg(all(windows, feature = "sdk-js"))]
+#[test]
+fn christmas_settings_and_expanded_panel_share_controls() {
+    use crate::christmas_desktop::{RendererStatus, SnowAction, SnowOptions, PLUGIN_ID};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    let preview = std::env::var_os("DAOZAI_FEATURE_PREVIEW_DIR").map(std::path::PathBuf::from);
+    let screenshot = |h: &H, name: &str, bounds: Rect| {
+        let Some(dir) = &preview else { return; };
+        let width = bounds.right().ceil() as u32;
+        let height = bounds.bottom().ceil() as u32;
+        let mut raster = crate::preview_raster::Raster::new(width as usize, height as usize);
+        raster.buf.fill([0.09, 0.13, 0.19, 1.0]);
+        let font = h.ctx.fonts(|fonts| fonts.image());
+        raster.update_textures(&egui::TexturesDelta {
+            set: vec![(egui::TextureId::default(), egui::epaint::ImageDelta::full(font, egui::TextureOptions::LINEAR))],
+            free: vec![],
+        });
+        raster.draw(&h.ctx.tessellate(h.shapes.clone(), 1.0), 1.0);
+        let mut pixels = Vec::new();
+        raster.to_rgba8(&mut pixels);
+        let image = image::RgbaImage::from_raw(width, height, pixels).unwrap();
+        let x = bounds.left().max(0.0) as u32;
+        let y = bounds.top().max(0.0) as u32;
+        std::fs::create_dir_all(dir).unwrap();
+        image::imageops::crop_imm(&image, x, y, width - x, height - y)
+            .to_image().save(dir.join(format!("{name}.png"))).unwrap();
+    };
+    let root = crate::model::config_dir().join("christmas-fixture");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("cover.png"), include_bytes!("../spike/examples/payday/cover.png")).unwrap();
+    std::fs::write(root.join("main.js"), "function refresh() { return {status:{state:'idle',label:'旧版托盘提示'}}; }").unwrap();
+    let manifest = root.join("plugin.json");
+    std::fs::write(&manifest, serde_json::json!({
+        "id": PLUGIN_ID, "name": "圣诞桌面", "author": "测试", "version": "1.2.1",
+        "api": 2, "runtime": "js", "entry": "main.js", "cover": "cover.png",
+        "owner": "status", "permissions": {}, "dataVersion": 1,
+        "capabilities": ["status.page", "settings", "appearance.christmas"],
+        "settings": [
+            {"key":"desktop-snow", "label":"桌面落雪", "type":"switch", "default":"true"},
+            {"key":"island-snow", "label":"岛仔积雪", "type":"switch", "default":"false"}
+        ]
+    }).to_string()).unwrap();
+    h.app.plugins.install(&manifest).unwrap();
+    h.app.plugins.enable(PLUGIN_ID, true).unwrap();
+    h.app.christmas_renderer_state(RendererStatus { ready: true, plow: false, playing: false }, false);
+    h.frame(vec![]);
+    h.app.show_page(crate::app::PAGE_NAMES.len());
+    for _ in 0..60 { h.frame(vec![]); }
+    h.click_text("互动");
+    screenshot(&h, "expanded-play", h.hit.expand(18.0));
+    h.click_text("开铲雪车");
+    assert!(matches!(h.app.christmas_frame_request().2.as_slice(), [SnowAction::StartPlow]));
+    h.click_text("装饰");
+    screenshot(&h, "expanded-decor", h.hit.expand(18.0));
+    h.click_text("圣诞灯串");
+    h.click_text("天气");
+    h.click_text("暴风雪");
+    h.click_text("岛仔积雪");
+    screenshot(&h, "expanded-weather", h.hit.expand(18.0));
+    assert_eq!(h.app.plugins.christmas_effects(), (true, true));
+    let options = SnowOptions::load();
+    assert_eq!(options.intensity, 3);
+    assert!(!options.lights);
+
+    h.app.open_plugin_settings(PLUGIN_ID);
+    h.ctx.set_embed_viewports(false);
+    for _ in 0..3 { draw_page_management(&mut h, vec![]); }
+    screenshot(&h, "settings", Rect::from_min_size(Pos2::ZERO, Vec2::new(690.0, 1180.0)));
+    for label in ["岛仔积雪已开启", "暴风雪", "拖动圣诞树", "开铲雪车", "开源许可"] {
+        assert!(page_management_text_rects(&h, label).next().is_some(), "缺少设置入口：{label}");
+    }
+}

@@ -11,6 +11,9 @@ use crate::glass;
 use crate::lyrics;
 use crate::mail;
 use crate::model;
+#[cfg(all(windows, feature = "sdk-js"))]
+#[path = "christmas_ui.rs"]
+mod christmas_ui;
 use crate::paint::{self, Card, H};
 use crate::resident_date::ResidentDay;
 use crate::shape;
@@ -843,6 +846,8 @@ pub struct App {
     pub(crate) wireless_enhancement: crate::bt::halo_component::Component,
     #[cfg(feature="sdk-js")]
     pub(crate) plugins: crate::sdk_spike::local::LocalPlugins,
+    #[cfg(all(windows, feature = "sdk-js"))]
+    christmas: christmas_ui::ChristmasUi,
     #[cfg(feature="sdk-js")]
     plugin_form_focused: bool,
     #[cfg(feature="sdk-js")]
@@ -1137,6 +1142,8 @@ impl App {
             wireless_enhancement: crate::bt::halo_component::Component::load(model::config_dir().join("wireless-battery")),
             #[cfg(feature="sdk-js")]
             plugins,
+            #[cfg(all(windows, feature = "sdk-js"))]
+            christmas: christmas_ui::ChristmasUi::default(),
             #[cfg(feature="sdk-js")]
             plugin_form_focused: false,
             #[cfg(feature="sdk-js")]
@@ -2522,6 +2529,10 @@ impl App {
             if let Some(index)=self.page.checked_sub(PAGE_NAMES.len()) {
                 let page=self.status_pages.get(index);
                 #[cfg(windows)]
+                if page.is_some_and(|(id, _)| id == crate::christmas_desktop::PLUGIN_ID) {
+                    return christmas_ui::PAGE_HEIGHT;
+                }
+                #[cfg(windows)]
                 if self.codex_panel.opened && page.is_some_and(|(id, _)| id == crate::codex_live_ui::SAMPLE_ID) {
                     return crate::codex_live_ui::PAGE_HEIGHT;
                 }
@@ -2544,11 +2555,6 @@ impl App {
     // ---------------------------------------------------------------
     // 每帧入口
     // ---------------------------------------------------------------
-    #[cfg(all(windows, feature = "sdk-js"))]
-    pub fn christmas_desktop_enabled(&self) -> bool {
-        self.plugins.christmas_effects().0
-    }
-
     pub fn frame(&mut self, ui: &mut egui::Ui, win: Rect, env: &Env) -> FrameOut {
         let ctx = ui.ctx().clone();
         #[cfg(feature="sdk-js")]
@@ -3045,7 +3051,8 @@ impl App {
         let center_guide=self.paint_center_rim(&painter, body, panel, flare, flare_h, radius, env.screen);
         #[cfg(all(windows, feature = "sdk-js"))]
         if !env.fullscreen_hidden && !env.screen_locked && self.plugins.christmas_effects().1 {
-            crate::christmas_desktop::paint_island(&painter, panel, radius);
+            let outline = (!pill && !minimal_pill).then(|| shape::outline_docked(body, dock, flare, flare_h, radius));
+            crate::christmas_desktop::paint_island(&painter, body, outline.as_deref(), radius);
         }
         let content_from=crate::skin_paint::shape_count(&ctx,layer);
 
@@ -4824,6 +4831,15 @@ impl App {
     }
 
     fn render_page(&mut self, page: usize, c: &Card, header: &Card, env: &Env, cmds: &mut Vec<Cmd>) {
+        #[cfg(all(windows, feature = "sdk-js"))]
+        if page.checked_sub(PAGE_NAMES.len()).and_then(|index| self.status_pages.get(index))
+            .is_some_and(|(id, _)| id == crate::christmas_desktop::PLUGIN_ID)
+        {
+            let visible = self.open && !env.fullscreen_hidden && !env.screen_locked;
+            if c.live { self.plugin_form_focused = false; }
+            self.christmas_page(c, header, visible);
+            return;
+        }
         #[cfg(all(windows, feature="sdk-js"))]
         if page == self.page && self.codex_live.is_configured()
             && page.checked_sub(PAGE_NAMES.len()).and_then(|index| self.status_pages.get(index))

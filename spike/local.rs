@@ -1818,8 +1818,26 @@ impl LocalPlugins {
             record.enabled && !record.market_revoked && !record.status_page_disabled
                 && record.package.as_ref().is_some_and(|package| package.manifest.has_capability("appearance.christmas"))
         ) else { return (false, false) };
+        Self::christmas_values(record)
+    }
+
+    #[cfg(windows)]
+    fn christmas_values(record: &Record) -> (bool, bool) {
         let on = |key| record.values.get(key).is_some_and(|value| value == "true");
         (on("desktop-snow"), on("island-snow"))
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn christmas_switches(&self) -> (bool, bool) {
+        self.records.get(CHRISTMAS_PLUGIN).map_or((false, false), Self::christmas_values)
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn set_christmas_switches(&mut self, desktop: bool, island: bool) -> Result<()> {
+        let mut values = self.installed(CHRISTMAS_PLUGIN)?.values;
+        values.insert("desktop-snow".into(), desktop.to_string());
+        values.insert("island-snow".into(), island.to_string());
+        self.save(CHRISTMAS_PLUGIN, values)
     }
 
     pub(crate) fn active_page_shortcut_colors(&self) -> Option<&BTreeMap<String, [u8; 3]>> {

@@ -15,6 +15,7 @@ internal sealed class DesktopPlay : IDisposable
     private Func<Point, bool> hitTree, hitIdleBall, beginDirectRoll;
     private Action shakeTree;
     private readonly DesktopMouse mouse = new DesktopMouse();
+    private readonly uint hostProcess;
     private static readonly uint OwnProcess = (uint)Process.GetCurrentProcess().Id;
     private IntPtr foreground;
     private int generation;
@@ -35,12 +36,13 @@ internal sealed class DesktopPlay : IDisposable
     internal bool DirectBallHovered { get; private set; }
 
     internal DesktopPlay(Func<Point, bool> beginDrag, Action<Point> dragTo, Action<bool> endAction,
-        Func<Point, bool> canBegin = null)
+        Func<Point, bool> canBegin = null, uint hostProcess = 0)
     {
         this.beginDrag = beginDrag;
         this.dragTo = dragTo;
         this.endAction = endAction;
         this.canBegin = canBegin;
+        this.hostProcess = hostProcess;
     }
 
     internal void SetDirectActions(Func<Point, bool> hitTree, Action shakeTree,
@@ -265,7 +267,7 @@ internal sealed class DesktopPlay : IDisposable
     {
         uint process;
         Native.GetWindowThreadProcessId(window, out process);
-        if (process == OwnProcess) return true;
+        if (process == OwnProcess || (hostProcess != 0 && process == hostProcess)) return true;
         string name = ClassOf(GetAncestor(window, 2));
         return name == "Shell_TrayWnd" || name == "Shell_SecondaryTrayWnd" || name == "NotifyIconOverflowWindow"
             || name == "TopLevelWindowForOverflowXamlIsland";
