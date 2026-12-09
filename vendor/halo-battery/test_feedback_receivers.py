@@ -40,13 +40,15 @@ class FakeDevice:
         self.replies = deque(replies)
         self.pending = deque(pending)
         self.opened = []
+        self.open_read_only = []
         self.writes = []
         self.reads = []
         self.closed = 0
         self.nonblocking = False
 
-    def open_path(self, path):
+    def open_path(self, path, *, read_only=False):
         self.opened.append(path)
+        self.open_read_only.append(read_only)
 
     def close(self):
         self.closed += 1
@@ -77,6 +79,35 @@ class FakeDevice:
 
 
 class FeedbackReceiversTests(unittest.TestCase):
+    def test_pulse_explore_reads_only_the_online_earbuds_on_the_shared_dongle(self):
+        provider = readers.SonyPulseExploreProvider
+        frame = bytearray(report("B0 50 01", 64))
+        frame[29], frame[39], frame[55], frame[56] = 0x11, 1, 0xE6, 0x30
+        selected = row(provider)
+        for online, expected in ((0x30, 40), (0x10, 40), (0x20, 93), (0, None)):
+            with self.subTest(online=online):
+                frame[56] = online
+                device = FakeDevice((64, 0, 64), [frame])
+                samples = self.poll(provider, device, selected)
+                if expected is None:
+                    self.assertEqual(samples, [])
+                else:
+                    sample, = samples
+                    self.assertEqual(sample.level, expected)
+                    self.assertTrue(sample.approx.startswith("about "))
+                    self.assertFalse(sample.charging_known)
+                self.assertEqual(device.open_read_only, [True])
+                self.assertEqual(device.writes, [])
+                self.assertEqual(device.reads, [("feature", 0xB0, 64)])
+        frame[56] = 0x30
+        for index, value in ((0, 0x82), (29, 0x10), (30, 1), (39, 0)):
+            wrong = bytearray(frame)
+            wrong[index] = value
+            self.assertEqual(self.poll(provider, FakeDevice((64, 0, 64), [wrong]), selected), [])
+        device = FakeDevice((64, 0, 64), [frame])
+        self.assertEqual(self.poll(provider, device, {**selected, provider.report_proof: False}), [])
+        self.assertEqual(device.opened, [])
+
     def test_latest_receiver_reports_require_their_own_collection_and_payload(self):
         cases = [
             (readers.GanssEs101tProvider, (33, 33, 0), "output",
