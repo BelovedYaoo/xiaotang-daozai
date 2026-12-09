@@ -113,6 +113,56 @@ def _read_interrupt_battery(device, request, decode, *, drain_reports=4, max_rep
     return None
 
 
+class VgnNeon75Provider(_VerifiedReceiverProvider):
+    # V HUB 的 getDongleData 用 Feature 0 查询接收器状态。
+    # https://github.com/Ferris-echo/FerrisPulse/blob/457be39fddfc0f5061bd52c46db587572b35e5e5/src/Hardware/VgnKeyboardHelper.cs#L100-L150
+    name = "vgn_neon75"
+    device_name = "VGN Neon75"
+    kind = "keyboard"
+    receiver = (0x3151, 0x5038)
+    usage = (0xFFFF, 0x0002)
+    report_lengths = (None, None, 65)
+    report_proof = "vgn_neon75_report_verified"
+
+    def read_battery(self, device):
+        # 校验值 0x08 等于命令区字节和的低八位按位取反。
+        query = bytes.fromhex("00 F7 00 00 00 00 00 00 08") + bytes(56)
+        if device.send_feature_report(query) != len(query):
+            return None
+        time.sleep(0.035)
+        reply = bytes(device.get_feature_report(0, 65))
+        if len(reply) == 65 and reply[0] == 0:
+            reply = reply[1:]
+        # 状态有效，键盘在线，且接收器当前挂载键盘。
+        if len(reply) == 64 and reply[0] != 0 and reply[3] == 0 and reply[6] in (1, 3) and reply[1] <= 100:
+            return reply[1], None
+        return None
+
+
+class EdifierHaloSpaceProvider(_VerifiedReceiverProvider):
+    # TempoHub 在 EC 控制集合上用 D0 查询，电量载荷只有一个字节。
+    # https://github.com/Ferris-echo/FerrisPulse/blob/457be39fddfc0f5061bd52c46db587572b35e5e5/docs/EDIFIER_HALO_SPACE_PROTOCOL.md
+    name = "edifier_halo_space"
+    device_name = "漫步者花再 Halo Space"
+    kind = "headset"
+    receiver = (0x2D99, 0xE049)
+    usage = (0xFF14, 0x0001)
+    interfaces = (4,)
+    report_lengths = (64, 64, 0)
+
+    def read_battery(self, device):
+        query = bytes.fromhex("2E AA EC D0 00 00 66") + bytes(57)
+        return _read_interrupt_battery(device, query, self.decode, max_reports=3, timeout=0.4)
+
+    @staticmethod
+    def decode(reply):
+        if (len(reply) != 64 or not reply.startswith(b"\x2F\xBB\xEC\xD0\x00\x01")
+                or (sum(reply[1:7]) & 0xFF) != reply[7]):
+            return None
+        level = reply[6] ^ 0xA5
+        return (level, None) if level <= 100 else None
+
+
 def _decode_l8_max(reply):
     if len(reply) != 64 or not reply.startswith(b"\xA1\x02\x04\x01\x00\x38"):
         return None

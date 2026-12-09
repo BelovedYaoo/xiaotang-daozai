@@ -75,6 +75,7 @@ class WinHidMcReportTest(unittest.TestCase):
     def test_feedback_receivers_verify_reports_before_opening(self):
         cases = [
             ((0x24AE, 0x1452, 0xFF00, 2, 19, 0, 0), "", 1, "rapoo_passive_vt_report_verified", 0),
+            ((0x3151, 0x5038, 0xFFFF, 2, 0, 0, 65), "", 1, "vgn_neon75_report_verified", 2),
             ((0x054C, 0x0ECC, 0xFF01, 0x20, 64, 0, 64), "", 1, "sony_pulse_explore_verified", 2),
             ((0x372E, 0x103D, 0xFF00, 1, 0, 0, 64), "", 1, "eweadn_103d_verified", 2),
             ((0x391D, 0x1A2A, 0xFFA0, 2, 33, 33, 0), "", 1, "vgn_falcon3_verified", 1),

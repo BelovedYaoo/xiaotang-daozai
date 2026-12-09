@@ -79,6 +79,57 @@ class FakeDevice:
 
 
 class FeedbackReceiversTests(unittest.TestCase):
+    def test_neon75_queries_only_the_battery_status_of_an_online_keyboard(self):
+        provider = readers.VgnNeon75Provider
+        query = report("00 F7 00 00 00 00 00 00 08", 65)
+        sample = report("00 01 64 00 00 00 00 01 00 00 00", 65)
+        device_row = row(provider)
+        zero = report("00 01 00 00 00 00 00 03 00 00 00", 65)
+        for reply, level in ((sample, 100), (sample[1:], 100), (zero, 0)):
+            dev = FakeDevice((0, 0, 65), [reply])
+            reading, = self.poll(provider, dev, device_row)
+            self.assertEqual(reading.level, level)
+            self.assertFalse(reading.charging_known)
+            self.assertEqual(dev.writes, [("feature", query)])
+            self.assertEqual(dev.reads, [("feature", 0, 65)])
+        for index, value in ((1, 0), (2, 101), (4, 1), (7, 2), (7, 0)):
+            wrong = bytearray(sample)
+            wrong[index] = value
+            self.assertEqual(self.poll(provider, FakeDevice((0, 0, 65), [wrong]), device_row), [])
+        for wrong in (sample[:10], query):
+            self.assertEqual(self.poll(provider, FakeDevice((0, 0, 65), [wrong]), device_row), [])
+        dev = FakeDevice((0, 0, 65), [sample])
+        self.assertEqual(self.poll(provider, dev, {**device_row, provider.report_proof: False}), [])
+        self.assertEqual(dev.opened, [])
+
+    def test_edifier_halo_space_queries_battery_and_checks_the_report(self):
+        provider = readers.EdifierHaloSpaceProvider
+        query = report("2E AA EC D0 00 00 66", 64)
+        # 灵脉抓包的 35% 回包。设备可能在有效帧后留下旧数据。
+        sample = report("2F BB EC D0 00 01 86 FE 5A A3 A1 A5", 64)
+        device_row = row(provider)
+        stale = report("2F BB EC D0 00 01 85 FD", 64)
+        dev = FakeDevice((64, 64, 0), [sample], [stale])
+        reading, = self.poll(provider, dev, device_row)
+        self.assertEqual(reading.level, 35)
+        self.assertFalse(reading.charging_known)
+        self.assertEqual(dev.writes, [("output", query)])
+        self.assertEqual(len(dev.reads), 3)
+        for wrong in (sample[:8], query,
+                      report("2F BB EC C9 00 01 86 F7", 64),
+                      report("2F BB EC D0 00 00 86 FD", 64),
+                      report("2F BB EC D0 00 01 86 00", 64),
+                      report("2F BB EC D0 00 01 C0 38", 64)):
+            dev = FakeDevice((64, 64, 0), [wrong])
+            self.assertEqual(self.poll(provider, dev, device_row), [])
+            self.assertEqual(dev.writes, [("output", query)])
+        for wrong_row, caps in (({**device_row, "interface_number": 3}, (64, 64, 0)),
+                                ({**device_row, "usage_page": 0xFF13}, (64, 64, 0)),
+                                (device_row, (62, 62, 0))):
+            dev = FakeDevice(caps, [sample])
+            self.assertEqual(self.poll(provider, dev, wrong_row), [])
+            self.assertEqual(dev.writes, [])
+
     def test_pulse_explore_reads_only_the_online_earbuds_on_the_shared_dongle(self):
         provider = readers.SonyPulseExploreProvider
         frame = bytearray(report("B0 50 01", 64))

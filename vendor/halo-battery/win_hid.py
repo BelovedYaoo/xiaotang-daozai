@@ -260,6 +260,10 @@ class WindowsHid:
                     and 7 <= in_len <= 64 and _report_verified(dll, preparsed, 0, 0xBB, in_len)
                 )
                 feature_len = caps.FeatureReportByteLength
+                vgn_neon75_report_verified = (
+                    vid_pid == (0x3151, 0x5038) and usage == (0xFFFF, 2) and feature_len == 65
+                    and _report_verified(dll, preparsed, 2, 0, feature_len)
+                )
                 sony_pulse_explore_verified = (
                     vid_pid == (0x054C, 0x0ECC) and usage == (0xFF01, 0x0020)
                     and io_lengths == (64, 0) and feature_len == 64
@@ -403,6 +407,7 @@ class WindowsHid:
                 "rog_falchion_wireless_report_verified": rog_falchion_wireless_report_verified,
                 "rapoo_passive_vt_report_verified": rapoo_passive_vt_report_verified,
                 "sony_pulse_explore_verified": sony_pulse_explore_verified,
+                "vgn_neon75_report_verified": vgn_neon75_report_verified,
                 "rapoo_vt9_mini_report_verified": rapoo_vt9_mini_report_verified,
                 "rog_cetra_report_verified": rog_cetra_report_verified,
                 "xiaomi_mouse_4_pro_report_verified": xiaomi_mouse_4_pro_report_verified,
