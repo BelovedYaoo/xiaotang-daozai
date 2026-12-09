@@ -17,6 +17,7 @@ class _VerifiedReceiverProvider(Provider):
     report_proof = None
     approximate = False
     confirmed_identity = False
+    read_only = False
 
     def matches(self, row):
         if ((row.get("vendor_id"), row.get("product_id")) != self.receiver
@@ -37,7 +38,7 @@ class _VerifiedReceiverProvider(Provider):
         row = rows[0]
         device = hid.device()
         try:
-            device.open_path(row["path"])
+            device.open_path(row["path"], read_only=self.read_only)
             caps = device.get_report_lengths()
             lengths = zip(("input", "output", "feature"), self.report_lengths)
             if any(expected is not None and caps[key] != expected for key, expected in lengths):
@@ -58,6 +59,32 @@ class _VerifiedReceiverProvider(Provider):
 
     def read_selected_collection(self, device, _row):
         return self.read_battery(device)
+
+
+class SonyPulseExploreProvider(_VerifiedReceiverProvider):
+    # PlayStation Link 接收器由多款耳机共用，报告还需确认已连接的设备是 PULSE Explore。
+    # https://github.com/Ferris-echo/FerrisPulse/blob/457be39fddfc0f5061bd52c46db587572b35e5e5/src/Hardware/SonyDeviceHelper.PulseExplore.cs
+    name = "sony_pulse_explore"
+    device_name = "索尼 PULSE Explore"
+    kind = "headset"
+    receiver = (0x054C, 0x0ECC)
+    usage = (0xFF01, 0x0020)
+    report_proof = "sony_pulse_explore_verified"
+    report_lengths = (64, 0, 64)
+    approximate = True
+    read_only = True
+
+    def read_battery(self, device):
+        report = bytes(device.get_feature_report(0xB0, 64))
+        if (len(report) != 64 or report[:3] != b"\xB0\x50\x01"
+                or report[29:31] != b"\x11\x00" or not report[39] & 1):
+            return None
+        # 只使用在线耳机的 0–15 档读数。两只都在线时显示较低的一只。
+        levels = [level for flag, level in ((0x10, report[55] & 0x0F), (0x20, report[55] >> 4))
+                  if report[56] & flag]
+        if not levels:
+            return None
+        return (min(levels) * 100 + 7) // 15, None
 
 
 def _read_interrupt_battery(device, request, decode, *, drain_reports=4, max_reports=8, timeout=0.30, input_length=None):
