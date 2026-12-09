@@ -635,8 +635,12 @@ impl eframe::App for Shell {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let update_start=Instant::now();
         #[cfg(all(windows, feature = "sdk-js"))]
-        if let Some(message) = self.desktop_snow.sync(self.app.christmas_desktop_enabled(), ctx) {
-            self.app.say(message);
+        {
+            let (enabled, options, actions) = self.app.christmas_frame_request();
+            if let Some(message) = self.desktop_snow.sync(enabled, options, actions, ctx) {
+                self.app.say(message);
+            }
+            self.app.christmas_renderer_state(self.desktop_snow.status, self.desktop_snow.take_snowman_knocked());
         }
         #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
         self.reconcile_material(ctx, _frame.wgpu_render_state());

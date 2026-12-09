@@ -40,21 +40,34 @@ internal static class Program
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            var app = new SnowApplication(hostProcess);
-            if (hosted) RunHosted(app);
-            else Application.Run(app);
+            if (hosted) RunHosted(hostProcess);
+            else Application.Run(new SnowApplication());
         }
     }
 
-    private static void RunHosted(SnowApplication app)
+    private static void RunHosted(uint hostProcess)
     {
+        using (var input = new StreamReader(Console.OpenStandardInput()))
         using (var dispatcher = new Control())
         {
+            string initial = input.ReadLine();
+            if (initial == null) return;
+            var app = new SnowApplication(hostProcess, initial);
+            app.ReportHostedState();
             dispatcher.CreateControl();
             new Thread(() =>
             {
-                try { using (var input = Console.OpenStandardInput()) input.ReadByte(); }
+                try
+                {
+                    string line;
+                    while ((line = input.ReadLine()) != null)
+                    {
+                        string command = line;
+                        dispatcher.BeginInvoke(new Action(() => app.HostCommand(command)));
+                    }
+                }
                 catch (IOException) { }
+                catch (InvalidOperationException) { }
                 try { dispatcher.BeginInvoke(new Action(app.ExitThread)); }
                 catch (InvalidOperationException) { }
             }) { IsBackground = true }.Start();
@@ -63,7 +76,7 @@ internal static class Program
     }
 }
 
-internal sealed class SnowApplication : ApplicationContext
+internal sealed partial class SnowApplication : ApplicationContext
 {
     private static readonly string[] IntensityNames = { "小雪", "中雪", "大雪", "暴风雪" };
     private static readonly string[] WindNames = { "无风", "微风", "阵风" };
@@ -83,9 +96,9 @@ internal sealed class SnowApplication : ApplicationContext
     private float initialX, grabOffset;
     private readonly List<ScreenLayer> layers = new List<ScreenLayer>();
     private readonly FrameTimer timer = new FrameTimer();
-    private readonly ToolStripMenuItem pause = new ToolStripMenuItem("暂停下雪");
-    private readonly TrayIcons menuIcons = new TrayIcons();
-    private readonly Icon snowflake = CreateSnowflake();
+    private readonly ToolStripMenuItem pause;
+    private readonly TrayIcons menuIcons;
+    private readonly Icon snowflake;
     private readonly NotifyIcon tray;
     private readonly System.Windows.Forms.Timer updateTimer = new System.Windows.Forms.Timer { Interval = 15000 };
     private readonly ToolStripMenuItem checkUpdate = new ToolStripMenuItem("检查更新…");
@@ -93,22 +106,29 @@ internal sealed class SnowApplication : ApplicationContext
     private bool closing, installing;
     private double lastTick, nextScreenCheck;
 
-    internal SnowApplication(uint hostProcess = 0)
+    internal SnowApplication(uint hostProcess = 0, string initial = null)
     {
         hosted = hostProcess != 0;
+        bool initiallyPaused = hosted && ApplyHostedOptions(initial);
         windows = new DesktopWindows(hostProcess);
         snow = new Snowfall(settings);
-        play = new DesktopPlay(BeginDrag, DragTo, EndPlay, point => ItemAt(point) != SceneItem.None);
+        play = new DesktopPlay(BeginDrag, DragTo, EndPlay, point => ItemAt(point) != SceneItem.None, hostProcess);
         play.SetDirectActions(point => DirectHit(SceneItem.Tree, point),
             () => { if (directLayer != null) snow.Scene.ShakeTree(directLayer, snow); },
             point => DirectHit(SceneItem.Snowball, point), BeginDirectRoll);
         UpdateDisplays();
-        tray = new NotifyIcon { Icon = snowflake, Text = "圣诞桌面 · 点树摇雪，拖雪球堆雪人", ContextMenuStrip = BuildMenu(), Visible = true };
-        tray.MouseDoubleClick += (sender, args) => { if (args.Button == MouseButtons.Left) Toggle(); };
-        pause.Click += (sender, args) => Toggle();
+        if (!hosted)
+        {
+            pause = new ToolStripMenuItem("暂停下雪");
+            menuIcons = new TrayIcons();
+            snowflake = CreateSnowflake();
+            tray = new NotifyIcon { Icon = snowflake, Text = "圣诞桌面 · 点树摇雪，拖雪球堆雪人", ContextMenuStrip = BuildMenu(), Visible = true };
+            tray.MouseDoubleClick += (sender, args) => { if (args.Button == MouseButtons.Left) Toggle(); };
+            pause.Click += (sender, args) => Toggle();
+        }
         timer.Tick += Tick;
         lastTick = Elapsed(Stopwatch.GetTimestamp());
-        timer.Start();
+        if (!initiallyPaused) timer.Start();
         updateTimer.Tick += (sender, args) =>
         {
             updateTimer.Interval = 12 * 60 * 60 * 1000;
@@ -313,7 +333,7 @@ internal sealed class SnowApplication : ApplicationContext
         else snow.Scene.Placing(true, target == SceneItem.Tree);
         if (play.Arm()) return;
         EndPlay(false);
-        tray.ShowBalloonTip(3000, "圣诞桌面", "这次未能进入互动，请重新选择托盘动作。", ToolTipIcon.Info);
+        if (tray != null) tray.ShowBalloonTip(3000, "圣诞桌面", "这次未能进入互动，请重新选择托盘动作。", ToolTipIcon.Info);
     }
 
     private void StartSnowplow()
@@ -327,6 +347,11 @@ internal sealed class SnowApplication : ApplicationContext
         }
         play.Cancel();
         snow.Plow.Start(layer);
+        if (hosted)
+        {
+            plowEscapeDown = DesktopPlay.EscapeDown;
+            return;
+        }
         var controls = new SnowplowControls(layer);
         plowControls = controls;
         plowMouseDown = plowEscapeDown = false;
@@ -381,6 +406,7 @@ internal sealed class SnowApplication : ApplicationContext
     private void StopSnowplow()
     {
         if (plowControls != null) plowControls.Close();
+        if (hosted) snow.Plow.Stop();
     }
 
     private SceneItem ItemAt(Point point)
@@ -505,8 +531,11 @@ internal sealed class SnowApplication : ApplicationContext
             lastTick = Elapsed(Stopwatch.GetTimestamp());
             timer.Start();
         }
-        pause.Text = timer.Enabled ? "暂停下雪" : "继续下雪";
-        pause.Image = menuIcons[timer.Enabled ? MenuSymbol.Pause : MenuSymbol.Resume];
+        if (pause != null)
+        {
+            pause.Text = timer.Enabled ? "暂停下雪" : "继续下雪";
+            pause.Image = menuIcons[timer.Enabled ? MenuSymbol.Pause : MenuSymbol.Resume];
+        }
     }
 
     private void UpdateDisplays()
@@ -560,8 +589,9 @@ internal sealed class SnowApplication : ApplicationContext
         ScreenLayer primary = layers.Find(layer => layer.Primary);
         bool primaryHidden = primary != null && settings.HideFullscreen
             && primary.HideForFullscreen(windows.IsFullscreen(primary), windows.Switching, now);
-        UpdateSnowplow(dt, primaryHidden);
-        directLayer = windows.Switching || tray.ContextMenuStrip.Visible || primaryHidden || plowControls != null ? null : primary;
+        if (hosted) UpdateHostedPlow(dt, now, primaryHidden);
+        else UpdateSnowplow(dt, primaryHidden);
+        directLayer = windows.Switching || (tray != null && tray.ContextMenuStrip.Visible) || primaryHidden || snow.Plow.Layer != null ? null : primary;
         play.Update(directLayer != null);
         SceneItem hover = play.DirectBallHovered ? SceneItem.Snowball : play.DirectTreeHovered ? SceneItem.Tree : SceneItem.None;
         if (hover != hoveredItem) { hoveredItem = hover; hoverStarted = now; }
@@ -590,6 +620,7 @@ internal sealed class SnowApplication : ApplicationContext
             nextFrame = Math.Min(nextFrame, layer.FrameDeadline(clock, fast));
         }
         if (now >= nextScreenCheck) RefreshDisplays(now);
+        if (hosted) ReportHostedState();
         if (nextFrame == long.MaxValue) nextFrame = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 30;
         timer.Schedule(nextFrame);
     }
@@ -604,11 +635,14 @@ internal sealed class SnowApplication : ApplicationContext
             play.Dispose();
             StopSnowplow();
             snow.Plow.Dispose();
-            tray.Visible = false;
-            tray.ContextMenuStrip.Dispose();
-            tray.Dispose();
-            menuIcons.Dispose();
-            snowflake.Dispose();
+            if (tray != null)
+            {
+                tray.Visible = false;
+                tray.ContextMenuStrip.Dispose();
+                tray.Dispose();
+                menuIcons.Dispose();
+                snowflake.Dispose();
+            }
             foreach (var layer in layers) layer.Dispose();
             windows.Dispose();
         }
