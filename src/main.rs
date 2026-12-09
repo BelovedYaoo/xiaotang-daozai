@@ -14,6 +14,8 @@ mod graphics;
 
 struct Shell {
     app: App,
+    #[cfg(all(windows, feature = "sdk-js"))]
+    desktop_snow: daozai::christmas_desktop::DesktopSnow,
     t0: Instant,
     interaction_interval: Duration,
     #[cfg(windows)]
@@ -363,6 +365,8 @@ impl Shell {
         let material_requested_id = app.material_spec().map(|spec| spec.id.to_owned());
         Self {
             app,
+            #[cfg(all(windows, feature = "sdk-js"))]
+            desktop_snow: Default::default(),
             t0: Instant::now(),
             interaction_interval: daozai::display_layout::DEFAULT_INTERACTION_INTERVAL,
             #[cfg(windows)]
@@ -630,6 +634,10 @@ impl eframe::App for Shell {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let update_start=Instant::now();
+        #[cfg(all(windows, feature = "sdk-js"))]
+        if let Some(message) = self.desktop_snow.sync(self.app.christmas_desktop_enabled(), ctx) {
+            self.app.say(message);
+        }
         #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
         self.reconcile_material(ctx, _frame.wgpu_render_state());
         #[cfg(windows)]

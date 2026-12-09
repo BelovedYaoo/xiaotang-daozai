@@ -27,6 +27,8 @@ pub mod oled_shift;
 pub mod app;
 pub mod messenger;
 pub mod child_process;
+#[cfg(all(windows, feature = "sdk-js"))]
+pub mod christmas_desktop;
 mod settings_window;
 pub mod bt;
 mod bluetooth_ui;
