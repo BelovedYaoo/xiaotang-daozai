@@ -398,8 +398,12 @@ impl App {
             ui.separator();
             ui.label(egui::RichText::new(crate::tr!("接入后可以这样问 AI", "Try asking the AI")).strong());
             ui.label(crate::tr!(
-                "待办提醒 · “明天下午 3 点提醒我交周报”",
-                "Task reminders · “Remind me to send the weekly report tomorrow at 3 PM”"
+                "写入待办 · “把会议纪要里的行动项加到岛仔待办”",
+                "Add tasks · “Add the action items from these meeting notes to Daozai”"
+            ));
+            ui.label(crate::tr!(
+                "到点提醒 · “明天下午 3 点提醒我交周报”",
+                "Scheduled reminders · “Remind me to send the weekly report tomorrow at 3 PM”"
             ));
             ui.label(crate::tr!(
                 "查询日程 · “查一下岛仔里今天有哪些日程”",
