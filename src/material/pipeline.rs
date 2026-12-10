@@ -609,12 +609,12 @@ mod tests {
             let mut bgra = Vec::new();
             for y in 0..height {
                 for x in 0..width {
-                    let color = if x % 32 <= 1 || y % 32 <= 1 {
-                        [164, 145, 120, 255]
+                    let color = if x % 18 == 0 && y % 18 <= 1 {
+                        [110, 104, 100, 255]
                     } else if x > 248 && y > 22 && y < 166 {
-                        [68, 52, 35, 255]
+                        [38, 32, 27, 255]
                     } else {
-                        [28, 25, 22, 255]
+                        [23, 21, 18, 255]
                     };
                     bgra.extend_from_slice(&color);
                 }
@@ -675,6 +675,31 @@ mod tests {
                 let upper = (32..80).map(|y| pixels[4 * (y * width + x) + red]).max().unwrap();
                 let lower = (193..254).map(|y| pixels[4 * (y * width + x) + blue]).max().unwrap();
                 assert!(upper >= 42 && lower >= 42, "光纹中断，时刻 {time}s，列 {x}，亮度 {upper}/{lower}");
+            }
+            if time == 0.0 {
+                let peak = |x: std::ops::Range<usize>, y: std::ops::Range<usize>, channel| {
+                    y.flat_map(|row| x.clone().map(move |col| 4 * (row * width + col) + channel))
+                        .map(|index| pixels[index])
+                        .max()
+                        .unwrap()
+                };
+                assert!(peak(41..120, 87..208, 1) > 95, "缺少左侧折射弧光");
+                assert!(peak(392..470, 87..208, 1) > 95, "缺少右侧折射弧光");
+                assert!(peak(40..166, 32..67, red) > 145, "缺少左上暖色角部亮斑");
+                assert!(peak(327..470, 207..253, blue) > 145, "缺少右下冷色角部亮斑");
+
+                if let Some(path) = std::env::var_os("DAOZAI_LENS_EXPANDED_PREVIEW") {
+                    let mut rgba = pixels;
+                    for pixel in rgba.chunks_exact_mut(4) {
+                        if blue_first { pixel.swap(0, 2); }
+                        let matte = (u16::from(255 - pixel[3]) * 17 / 255) as u8;
+                        for channel in &mut pixel[..3] {
+                            *channel = channel.saturating_add(matte);
+                        }
+                        pixel[3] = 255;
+                    }
+                    image::save_buffer(path, &rgba, width as u32, height as u32, image::ColorType::Rgba8).unwrap();
+                }
             }
         }
     }
