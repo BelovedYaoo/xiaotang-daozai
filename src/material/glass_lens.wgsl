@@ -150,10 +150,9 @@ fn material(i : MaterialIn) -> vec4<f32> {
         return vec4<f32>(light * alpha, max(light.r, max(light.g, light.b)) * alpha);
     }
 
-    // 展开透镜在轮廓处逐渐回到屏幕原色与原位，避免拉断背后窗口的边线。
-    let fade_width = min(12.0, short_side * 0.18) * ppp;
-    let glass = mix(1.0, smoothstep(0.0, fade_width, -distance), open);
-    let refraction = mix(1.0, smoothstep(0.0, fade_width * 1.5, -distance), open);
+    // 折射位移在轮廓处归零，着色仍覆盖完整岛体。
+    let refraction_width = min(18.0, short_side * 0.27) * ppp;
+    let refraction = mix(1.0, smoothstep(0.0, refraction_width, -distance), open);
     let band = clamp(short_side * 0.40, 5.0, 34.0);
     let bevel = pow(clamp(1.0 + distance / (band * ppp), 0.0, 1.0), 1.65);
     let bend = band * 0.46 * ppp;
@@ -165,6 +164,5 @@ fn material(i : MaterialIn) -> vec4<f32> {
     let transmission = 0.60 - 0.24 * smoothstep(0.28, 1.0, brightness);
     let base = mix(LENS_BASE, desktop, transmission);
     let color = base + light * (vec3<f32>(1.0) - base);
-    let opacity = alpha * glass;
-    return vec4<f32>(color * opacity, opacity);
+    return vec4<f32>(color * alpha, alpha);
 }

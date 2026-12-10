@@ -812,7 +812,10 @@ mod tests {
         let shape = pipeline.callback(capture, frame, Some(&plate), Dock::Top).unwrap();
         let mut rgba = render_pixels(&state, capture, shape);
         let swizzle = matches!(state.target_format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
-        assert_eq!(rgba[4 * (110 * width + 256) + 3], 255, "玻璃中央应完整显示折射底片");
+        for (x, y) in [(45, 70), (46, 112), (465, 112), (466, 70), (256, 1), (256, 222), (256, 110)] {
+            assert_eq!(rgba[4 * (y * width + x) + 3], 255, "玻璃应填到岛体内沿：({x}, {y})");
+        }
+        assert_eq!(rgba[4 * (110 * width + 42) + 3], 0, "轮廓外应透明");
         for (pixel, backdrop) in rgba.chunks_exact_mut(4).zip(plate.bgra.chunks_exact(4)) {
             if swizzle { pixel.swap(0, 2); }
             let keep = u16::from(255 - pixel[3]);
@@ -826,16 +829,10 @@ mod tests {
         }
         let red = |x, y| i16::from(rgba[4 * (y * width + x)]);
         for x in [45, 46, 465, 466] {
-            for y in [boundary - 3, boundary + 5] {
-                let original = i16::from(plate.bgra[4 * (y * width + x) + 2]);
-                let actual = red(x, y);
-                assert!((actual - original).abs() <= 18, "透镜边缘和桌面断开：({x}, {y})，桌面 {original}，合成 {actual}");
-            }
-        }
-        let row = boundary + 5;
-        for x in (42..58).chain(453..469) {
-            let delta = (red(x + 1, row) - red(x, row)).abs();
-            assert!(delta <= 28, "白色窗口内出现明显色阶：({x}, {row})，亮度差 {delta}");
+            let change = |y| red(x, y) - red(x, y - 1);
+            let transition = (boundary - 8..=boundary + 4).max_by_key(|&y| change(y)).unwrap();
+            assert!(transition.abs_diff(boundary) <= 1 && change(transition) > 10,
+                "玻璃内沿的明暗交界应和桌面对齐：x={x}，交界行 {transition}");
         }
         assert!(red(256, 110) < 170, "玻璃内部应保留透镜着色");
     }
