@@ -1136,11 +1136,12 @@ impl App {
         // 今天未完成优先，已完成沉底；不在今天的重复待办变暗显示、不能勾选。
         let order = self.todos.display_order(&env.today);
         let mut top = 55.0;
-        let bottom = 123.0;
         let cap = 3;
         // 只测末页的候选项就能确定滚动终点，小列表直接复用这些排版。
         let tail_start = order.len().saturating_sub(cap);
         let tail: Vec<_> = order[tail_start..].iter().map(|&i| TodoRowText::new(c, &self.todos.items[i])).collect();
+        let overflow = tail_start > 0 || top + tail.iter().map(TodoRowText::height).sum::<f32>() > 123.0;
+        let bottom = if overflow { 115.0 } else { 123.0 };
         let mut remaining = bottom - top;
         let fits = tail.iter().rev().take_while(|row| {
             remaining -= row.height();
@@ -1179,7 +1180,10 @@ impl App {
                     hover_title.on_hover_text(&item.text);
                 }
             }
-            if title.clicked() && can_edit {
+            if title.clicked() && self.editing != Some(i) && (!self.adding || self.buf.trim().is_empty()) {
+                if self.editing.is_some() {
+                    self.save_todo_input();
+                }
                 self.editing = Some(i);
                 self.adding = false;
                 self.buf = item.text.clone();
@@ -1277,8 +1281,8 @@ impl App {
             }
             top += height;
         }
-        if self.todo_scroll_max > 0 {
-            c.text(43.0, 117.0, crate::tr!("滚轮查看", "Scroll"), size::TINY, W::Regular, theme::DIM, H::Left);
+        if overflow {
+            c.text(369.0, 122.0, crate::tr!("滚轮查看", "Scroll"), 9.0, W::Regular, theme::DIM, H::Right);
         }
     }
 
