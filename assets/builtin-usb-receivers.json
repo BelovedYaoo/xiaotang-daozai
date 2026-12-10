@@ -58,6 +58,7 @@
   { "vid": "2717", "pid": "5111", "name": "小米电竞鼠标 2 2.4G 接收器" },
   { "vid": "373B", "pid": "1085", "name": "ATK/VXE 1K 2.4G 接收器" },
   { "vid": "1EA7", "pid": "0066", "name": "1EA7:0066 2.4G 接收器" },
+  { "vid": "0461", "pid": "4EC0", "name": "Alienware AW610M", "battery_protocol": "alienware-aw610m" },
   { "vid": "045E", "pid": "02E6", "name": "Xbox 无线适配器" },
   { "vid": "045E", "pid": "02FE", "name": "Xbox 无线适配器" },
   { "vid": "04F3", "pid": "026F", "name": "04F3:026F 2.4G 鼠标接收器" },
