@@ -145,6 +145,7 @@ pub struct Appearance {
 pub(crate) struct Layer {
     painter: egui::Painter,
     slot: egui::layers::ShapeIdx,
+    base_slot: Option<egui::layers::ShapeIdx>,
     body: Rect,
     capture: Rect,
     radius: f32,
@@ -165,6 +166,7 @@ impl Layer {
         dock: Dock,
         artwork: Option<&(Arc<egui::ColorImage>, egui::TextureHandle)>,
         fallback: egui::Shape,
+        base_slot: Option<egui::layers::ShapeIdx>,
     ) -> Self {
         let padding = if dock.is_side() {
             egui::vec2(48.0, 64.0)
@@ -174,6 +176,7 @@ impl Layer {
         Self {
             painter: painter.clone(),
             slot: painter.add(fallback),
+            base_slot,
             body,
             capture: body.expand2(padding).intersect(canvas),
             radius,
@@ -511,7 +514,13 @@ impl Runtime {
             if self.budget.exceeded(started.elapsed()) {
                 return Err("材质通道连续 120 帧超过 4 ms".into());
             }
-            layer.painter.set(layer.slot, shape);
+            // 有底片时，透镜接管旧底色的位置，让边缘透明处直接接到桌面。
+            let slot = if self.options.builtin_lens && has_plate {
+                layer.base_slot.unwrap_or(layer.slot)
+            } else {
+                layer.slot
+            };
+            layer.painter.set(slot, shape);
             if self.ready && !self.has_drawn {
                 self.has_drawn = true;
                 log(&format!(

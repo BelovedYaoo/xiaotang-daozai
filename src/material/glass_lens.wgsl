@@ -150,17 +150,21 @@ fn material(i : MaterialIn) -> vec4<f32> {
         return vec4<f32>(light * alpha, max(light.r, max(light.g, light.b)) * alpha);
     }
 
-    // 窗口与壁纸沿岛体真实法线折射。
+    // 展开透镜在轮廓处逐渐回到屏幕原色与原位，避免拉断背后窗口的边线。
+    let fade_width = min(12.0, short_side * 0.18) * ppp;
+    let glass = mix(1.0, smoothstep(0.0, fade_width, -distance), open);
+    let refraction = mix(1.0, smoothstep(0.0, fade_width * 1.5, -distance), open);
     let band = clamp(short_side * 0.40, 5.0, 34.0);
     let bevel = pow(clamp(1.0 + distance / (band * ppp), 0.0, 1.0), 1.65);
     let bend = band * 0.46 * ppp;
     let centered = uv - vec2<f32>(0.5);
     let magnify = 0.14 - 0.06 * min(dot(centered, centered) * 2.0, 1.0);
-    let refracted = p - centered * size * magnify - normal * (bevel * bend * bevel_strength);
-    let desktop = sample_backdrop(refracted);
+    let displacement = centered * size * magnify + normal * (bevel * bend * bevel_strength);
+    let desktop = sample_backdrop(p - displacement * refraction);
     let brightness = dot(desktop, vec3<f32>(0.2126, 0.7152, 0.0722));
     let transmission = 0.60 - 0.24 * smoothstep(0.28, 1.0, brightness);
     let base = mix(LENS_BASE, desktop, transmission);
     let color = base + light * (vec3<f32>(1.0) - base);
-    return vec4<f32>(color * alpha, alpha);
+    let opacity = alpha * glass;
+    return vec4<f32>(color * opacity, opacity);
 }
