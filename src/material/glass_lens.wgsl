@@ -63,9 +63,10 @@ fn studio_reflections(uv: vec2<f32>, size: vec2<f32>, phase: f32, open: f32, dis
     let corner = mix(175.0, clamp(frame.shape.x * scale, 0.0, LENS_HEIGHT * 0.5), open);
     let p = (select(uv.yx, uv, horizontal) - vec2<f32>(0.5)) * extent;
     let surface = studio_surface(p, extent, corner);
-    // 靠近岛边时用宿主的距离和法线，把光纹贴到刘海肩部与圆角上。
+    // 刘海常驻时也用宿主的距离和法线，避免光学圆角截断肩部的反光。
     let body_depth = distance * scale;
-    let edge = open * (1.0 - smoothstep(12.0, clamp(corner * 0.8, 32.0, 96.0), -body_depth));
+    let outline_weight = select(open, 1.0, frame.notch.z > 0.5);
+    let edge = outline_weight * (1.0 - smoothstep(12.0, clamp(corner * 0.8, 32.0, 96.0), -body_depth));
     let d = mix(surface.x, body_depth, edge);
     let direction = mix(surface.yz, select(body_normal.yx, body_normal, horizontal), edge);
     let normal = direction / max(length(direction), 0.0001);
