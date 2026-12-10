@@ -25,6 +25,8 @@ pub mod resources;
 pub mod anim;
 pub mod oled_shift;
 pub mod app;
+#[cfg(windows)]
+pub mod mcp;
 pub mod messenger;
 pub mod child_process;
 mod settings_window;

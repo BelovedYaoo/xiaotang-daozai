@@ -452,12 +452,16 @@ impl App {
         paint::play_pause(&c2, 264.0, 106.5, 11.0, run, theme::WHITE);
         let b2=b2.on_hover_text(if self.pomo.running{crate::tr!("暂停计时", "Pause timer")}else{crate::tr!("开始计时", "Start timer")});
         if b2.clicked() {
-            self.pomo.completion_pending=false;
-            if self.pomo.remaining <= 0.0 {
-                self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
-            }
-            self.pomo.running = !self.pomo.running;
+            self.set_focus_running(!self.pomo.running);
         }
+    }
+
+    pub(crate) fn set_focus_running(&mut self, running: bool) {
+        self.pomo.completion_pending = false;
+        if self.pomo.remaining <= 0.0 {
+            self.pomo.reset_remaining(self.phase_secs(self.pomo.phase));
+        }
+        self.pomo.running = running;
     }
 
     fn set_phase(&mut self, ph: Phase) {

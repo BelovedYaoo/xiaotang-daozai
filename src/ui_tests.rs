@@ -11996,6 +11996,80 @@ fn wide_resident_island_keeps_its_width_between_open_pages() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn mcp_setup_selects_client_and_enables_on_explicit_copy() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut h = H::new();
+
+    fn draw(h: &mut H, events: Vec<egui::Event>) -> egui::FullOutput {
+        h.t += 1.0 / 60.0;
+        h.ctx.run(egui::RawInput {
+            time: Some(h.t),
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(620.0, 560.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| h.app.mcp_settings(ui));
+        })
+    }
+
+    fn label(output: &egui::FullOutput, name: &str) -> Option<Rect> {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == name => Some(text.visual_bounding_rect()),
+            _ => None,
+        })
+    }
+
+    fn click(h: &mut H, name: &str) -> egui::FullOutput {
+        let output = draw(h, vec![]);
+        let point = label(&output, name).unwrap_or_else(|| panic!("未找到 MCP 控件：{name}")).center();
+        let input = |pressed| vec![egui::Event::PointerMoved(point), egui::Event::PointerButton {
+            pos: point, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+        }];
+        draw(h, input(true));
+        draw(h, input(false))
+    }
+
+    fn copied(output: &egui::FullOutput) -> &str {
+        output.platform_output.commands.iter().find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+            _ => None,
+        }).expect("应复制客户端配置")
+    }
+
+    let output = draw(&mut h, vec![]);
+    assert!(label(&output, "工具权限").is_none());
+    for example in [
+        "写入待办 · “把会议纪要里的行动项加到岛仔待办”",
+        "到点提醒 · “明天下午 3 点提醒我交周报”",
+        "查询日程 · “查一下岛仔里今天有哪些日程”",
+        "专注计时 · “开始 25 分钟专注”或“暂停计时”",
+    ] {
+        assert!(label(&output, example).is_some());
+    }
+    click(&mut h, "WorkBuddy");
+    assert!(!h.app.settings.mcp.enabled());
+    let output = click(&mut h, "启用并复制配置");
+    let json: serde_json::Value = serde_json::from_str(copied(&output)).unwrap();
+    assert_eq!(json["mcpServers"]["daozai"]["args"][0], "--mcp");
+    assert_eq!(h.app.settings.mcp, crate::mcp::Permissions::ALL);
+    for client in ["Qoder", "通用 JSON"] {
+        click(&mut h, client);
+        let output = click(&mut h, "复制配置");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(copied(&output)).unwrap(), json);
+    }
+    assert!(label(&draw(&mut h, vec![]), "查询日程").is_none());
+
+    h.app.settings.mcp.calendar_read = false;
+    click(&mut h, "Codex");
+    let output = click(&mut h, "复制配置");
+    assert!(copied(&output).starts_with("[mcp_servers.daozai]"));
+    assert!(!h.app.settings.mcp.calendar_read, "复制配置不改变已有权限");
+    click(&mut h, "停用服务");
+    assert!(!h.app.settings.mcp.enabled());
+}
+
 #[test]
 fn mouse_passthrough_enabled_keeps_hover_expansion_and_automatic_avoidance() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
@@ -12736,4 +12810,46 @@ fn resident_power_is_optional_sorted_and_persisted() {
     let loaded = crate::model::Settings::load();
     assert_eq!(loaded.performance_metrics, mask);
     assert_eq!(loaded.performance_metric_order, vec![Metric::GpuPower, Metric::CpuPower]);
+}
+
+#[test]
+fn expand_speed_controls_hover_and_animation_in_both_visibility_modes() {
+    use crate::model::ExpandSpeed;
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    for avoiding in [false, true] {
+        let timing = |speed| {
+            let mut h = H::new();
+            h.app.settings.expand_speed = speed;
+            h.app.settings.browser_minimal = avoiding;
+            h.browser_at_top = Some(avoiding);
+            for _ in 0..60 {
+                h.frame(vec![]);
+            }
+            let pointer = Pos2::new(WIN_W / 2.0, if avoiding { 2.0 } else { 12.0 });
+            let mut start = None;
+            for frame in 1..100 {
+                h.hover(pointer, 1.0 / 60.0);
+                if h.app.debug_state().1 {
+                    start.get_or_insert(frame);
+                }
+                if h.app.progress() > 0.95 {
+                    let start = start.expect("达到展开进度前应接受悬停");
+                    return (start, frame - start);
+                }
+            }
+            panic!("停留后应展开");
+        };
+        let fast = timing(ExpandSpeed::Fast);
+        let standard = timing(ExpandSpeed::Standard);
+        let gentle = timing(ExpandSpeed::Gentle);
+        assert_eq!(fast.0, 1, "{avoiding:?}");
+        assert!(fast.0 < standard.0 && standard.0 < gentle.0, "{fast:?} {standard:?} {gentle:?}");
+        assert!(fast.1 < standard.1 && standard.1 < gentle.1, "{fast:?} {standard:?} {gentle:?}");
+    }
+    let _h = H::new();
+    let mut settings = crate::model::Settings::load();
+    assert_eq!(settings.expand_speed, ExpandSpeed::Standard);
+    settings.expand_speed = ExpandSpeed::Gentle;
+    settings.save();
+    assert_eq!(crate::model::Settings::load().expand_speed, ExpandSpeed::Gentle);
 }
