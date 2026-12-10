@@ -5573,6 +5573,52 @@ fn todo_completed_items_move_down_and_undo_restores_the_original_order(){
 }
 
 #[test]
+fn caldav_tasks_are_visible_and_read_only_in_the_island() {
+    use crate::calendar::{Config, Event, Provider, Task, TaskBatch};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    let config = Config { provider: Provider::Custom, username: "mock".into(), href: None,
+        server: Some("https://example.invalid/dav/".into()) };
+    h.app.calendar.config = Some(config.clone());
+    h.app.calendar.feeds.push(crate::app::CalendarFeed {
+        config: config.clone(), events: Vec::new(), month: Default::default(), connected: true,
+        last_sync: String::new(), failures: 0, error: String::new(), warning: String::new(),
+        tasks: None, tasks_error: String::new(),
+    });
+    h.app.settings.calendar_read_tasks = true;
+    h.app.todos.items.push(crate::model::TodoItem::new("本机任务"));
+    h.app.todos.save();
+    let tasks = vec![
+        Task { title: "远端待办".into(), due: None, completed: false },
+        Task { title: "服务端已完成".into(), due: Some("2026-12-15".into()), completed: true },
+    ];
+    h.app.calendar_event(Event::TasksLoaded {
+        config: config.clone(), result: Ok(TaskBatch { tasks, warning: String::new() }),
+    });
+    h.app.calendar_event(Event::TasksLoaded { config, result: Err("暂时无法读取".into()) });
+    assert_eq!(h.app.calendar.tasks().count(), 2, "暂时失败时继续显示上次读取的待办");
+    h.app.show_page(crate::app::TODO_PAGE);
+    h.hover(H::local(300.0, 60.0), 1.0);
+    let visible = |h: &H, title| h.shapes.iter().any(|shape| matches!(&shape.shape,
+        egui::Shape::Text(text) if text.galley.text() == title));
+    assert!(visible(&h, "只读"));
+    h.click_text("远端待办");
+    assert!(!h.app.is_editing());
+    assert_eq!(crate::model::TodoList::load().items.len(), 1);
+    assert!(h.app.todos.items[0].done_on.is_none());
+    if let Some(directory) = std::env::var_os("DAOZAI_CALDAV_TASKS_PREVIEW_DIR") {
+        let directory = std::path::PathBuf::from(directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut raster = feature_raster();
+        shoot_feature(&mut h, &mut raster, &directory, "caldav-tasks", 90, Some(H::local(104.0, 83.0)), "2026-11-06");
+    }
+    h.app.settings.calendar_read_tasks = false;
+    h.frame(vec![]);
+    assert!(!visible(&h, "远端待办"));
+    assert!(visible(&h, "本机任务"));
+}
+
+#[test]
 fn todo_edit_choice_can_edit_other_rows_and_completed_items(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.todos.items=["第一项","第二项","已完成任务"].into_iter().map(crate::model::TodoItem::new).collect();h.app.todos.items[2].done_on=Some("2026-10-28".into());

@@ -731,12 +731,15 @@ pub(crate) struct CalendarFeed {
     pub failures: u32,
     pub error: String,
     pub warning:String,
+    pub tasks: Option<calendar::TaskBatch>,
+    pub tasks_error: String,
 }
 
 impl CalendarFeed {
     fn new(config: calendar::Config) -> Self {
         Self { config, events: vec![], month: Default::default(), connected: false,
-            last_sync: String::new(), failures: 0, error: String::new(), warning:String::new() }
+            last_sync: String::new(), failures: 0, error: String::new(), warning:String::new(),
+            tasks: None, tasks_error: String::new() }
     }
 }
 
@@ -780,6 +783,9 @@ impl CalendarState {
         Self { config, form, feeds, local, local_error, ..Default::default() }
     }
 
+    pub(crate) fn tasks(&self) -> impl Iterator<Item = &calendar::Task> {
+        self.feeds.iter().filter_map(|feed| feed.tasks.as_ref()).flat_map(|batch| &batch.tasks)
+    }
 }
 
 struct PositionDrag {
@@ -1537,6 +1543,14 @@ impl App {
                 self.calendar.error.clear();
                 self.calendar.last_sync = at;
                 self.calendar.warning.clear();
+            }
+            calendar::Event::TasksLoaded { config, result } => {
+                if !self.settings.calendar_read_tasks { return; }
+                let Some(feed) = self.calendar.feeds.iter_mut().find(|feed| feed.config == config) else { return; };
+                match result {
+                    Ok(tasks) => { feed.tasks = Some(tasks); feed.tasks_error.clear(); }
+                    Err(error) => feed.tasks_error = error,
+                }
             }
             calendar::Event::MonthLoaded { config, month, result } => {
                 if !self.calendar.feeds.is_empty() {

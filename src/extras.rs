@@ -3338,7 +3338,38 @@ impl App {
                         ui.add_enabled_ui(on,|ui|{
                         settings_label(ui,crate::tr!("设置", "Settings"));
                         settings_card(ui,|ui|{
-                            setting_row(ui,crate::tr!("自动同步", "Auto Sync"),crate::tr!("每 5 分钟更新日程；关闭后可点「立即同步」", "Refresh events every 5 minutes. You can also sync manually."),&mut self.settings.calendar_auto_sync);
+                            setting_row(ui,crate::tr!("自动同步", "Auto Sync"),crate::tr!("每 5 分钟更新日程和已启用的待办；关闭后可点「立即同步」", "Refresh events and enabled task lists every 5 minutes. You can also sync manually."),&mut self.settings.calendar_auto_sync);
+                            ui.separator();
+                            setting_row(ui, crate::tr!("同步 CalDAV 待办", "Sync CalDAV tasks"),
+                                crate::tr!("复用已连接的 CalDAV 账号，在待办清单中只读显示", "Use connected CalDAV accounts to show read-only tasks"),
+                                &mut self.settings.calendar_read_tasks);
+                            if self.settings.calendar_read_tasks {
+                                let mut feeds = self.calendar.feeds.iter().filter(|feed| !feed.config.provider.exchange()).peekable();
+                                if feeds.peek().is_none() {
+                                    settings_hint(ui, crate::tr!("请先连接 CalDAV 日历账号", "Connect a CalDAV calendar account first"));
+                                }
+                                for feed in feeds {
+                                    let provider = feed.config.provider.label();
+                                    let status = if let Some(batch) = &feed.tasks {
+                                        let count = batch.tasks.len();
+                                        if !feed.tasks_error.is_empty() {
+                                            let error = &feed.tasks_error;
+                                            crate::tr!("{provider} · 保留上次读取的 {count} 条待办 · {error}", "{provider} · Showing {count} tasks from the last sync · {error}";)
+                                        } else if batch.warning.is_empty() {
+                                            crate::tr!("{provider} · 已读取 {count} 条待办", "{provider} · {count} tasks read";)
+                                        } else {
+                                            let warning = &batch.warning;
+                                            crate::tr!("{provider} · 已读取 {count} 条待办 · {warning}", "{provider} · {count} tasks read · {warning}";)
+                                        }
+                                    } else if feed.tasks_error.is_empty() {
+                                        crate::tr!("{provider} · 正在读取待办…", "{provider} · Reading tasks…";)
+                                    } else {
+                                        let error = &feed.tasks_error;
+                                        crate::tr!("{provider} · {error}", "{provider} · {error}";)
+                                    };
+                                    settings_hint(ui, &status);
+                                }
+                            }
                             ui.separator();
                             setting_choices(ui,crate::tr!("会议提前", "Alert Lead"),&mut self.settings.mail_ics,[5,15,30],crate::tr!("分钟", " min"));
                             settings_hint(ui,crate::tr!("与邮件中的会议邀请共用提醒，同一场会议只提醒一次。", "Calendar and email invitations share one alert per meeting."));

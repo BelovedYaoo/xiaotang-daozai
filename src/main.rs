@@ -113,7 +113,7 @@ struct Shell {
     /// v0.5.6：日程（CalDAV）服务与上次下发的配置。
     /// 日程模块开启时才存在。
     cal: Option<daozai::calendar::Service>,
-    cal_sig: Option<(Vec<daozai::calendar::Config>, bool)>,
+    cal_sig: Option<(Vec<daozai::calendar::Config>, bool, bool)>,
     /// 置物架模块开启且记录剪贴板时才监听系统剪贴板。
     clipboard_watch: Option<daozai::clipboard::Watcher>,
     quota: daozai::quota::Service,
@@ -941,11 +941,12 @@ impl eframe::App for Shell {
         let cal_demo=false;
         if let Some(service)=&self.cal {
             let auto_sync=self.app.settings.calendar_auto_sync;
-            let cal_same=self.cal_sig.as_ref().is_some_and(|(known,known_sync)|*known_sync==auto_sync && if cal_demo{known.is_empty()}else{self.app.calendar_configs_match(known)});
+            let read_tasks=self.app.settings.calendar_read_tasks;
+            let cal_same=self.cal_sig.as_ref().is_some_and(|(known,known_sync,known_tasks)|*known_sync==auto_sync && *known_tasks==read_tasks && if cal_demo{known.is_empty()}else{self.app.calendar_configs_match(known)});
             if !cal_same{
                 let cal=if cal_demo{Vec::new()}else{self.app.calendar_configs()};
-                service.configure(cal.clone(),auto_sync);
-                self.cal_sig=Some((cal,auto_sync));
+                service.configure_with_tasks(cal.clone(),auto_sync,read_tasks);
+                self.cal_sig=Some((cal,auto_sync,read_tasks));
             }
             while let Some(ev)=service.try_recv(){self.app.calendar_event(ev);}
         }
@@ -1306,8 +1307,10 @@ impl eframe::App for Shell {
                     if let Some(old)=self.app.forget_calendar(){daozai::calendar::secrets::delete(&old);}
                     if let Some(cal)=&self.cal {
                         let configs=self.app.calendar_configs();
-                        cal.configure(configs.clone(),self.app.settings.calendar_auto_sync);
-                        self.cal_sig=Some((configs,self.app.settings.calendar_auto_sync));
+                        let auto_sync = self.app.settings.calendar_auto_sync;
+                        let read_tasks = self.app.settings.calendar_read_tasks;
+                        cal.configure_with_tasks(configs.clone(), auto_sync, read_tasks);
+                        self.cal_sig = Some((configs, auto_sync, read_tasks));
                     }
                 },
                 Cmd::Focus => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
