@@ -17,7 +17,7 @@ use std::{
 const MAX_FRAME: u64 = 128 * 1024;
 const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(3);
-const INACTIVE: &str = "请启动岛仔，并在「设置 → 通用 → AI 接入」开启相应权限。";
+const INACTIVE: &str = "请启动岛仔，并在「设置 → 通用 → MCP 接入」启用服务。";
 const PROTOCOL: &str = "2025-11-25";
 type Outcome = Result<Value, String>;
 
@@ -29,7 +29,9 @@ pub struct Permissions {
 }
 
 impl Permissions {
-    fn enabled(self) -> bool {
+    pub(crate) const ALL: Self = Self { todo_write: true, calendar_read: true, focus_control: true };
+
+    pub(crate) fn enabled(self) -> bool {
         self.todo_write || self.calendar_read || self.focus_control
     }
 }

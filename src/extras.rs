@@ -363,26 +363,68 @@ impl App {
         if self.hud_notice.as_ref().is_some_and(|a|a.health()==Some(kind)){self.hud_notice=None;}
     }
     #[cfg(windows)]
-    fn mcp_settings(&mut self, ui: &mut egui::Ui) {
-        settings_label(ui, crate::tr!("AI 接入（MCP）", "AI access (MCP)"));
+    pub(crate) fn mcp_settings(&mut self, ui: &mut egui::Ui) {
+        settings_label(ui, crate::tr!("MCP 接入", "MCP setup"));
         settings_card(ui, |ui| {
-            setting_row(ui, crate::tr!("添加待办与提醒", "Add tasks and reminders"), "", &mut self.settings.mcp.todo_write);
-            ui.separator();
-            setting_row(ui, crate::tr!("查询日程", "Read calendar events"), "", &mut self.settings.mcp.calendar_read);
-            ui.separator();
-            setting_row(ui, crate::tr!("控制专注计时", "Control the focus timer"), "", &mut self.settings.mcp.focus_control);
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if ui.button(crate::tr!("复制 MCP 配置", "Copy MCP configuration")).clicked() {
-                    ui.ctx().copy_text(crate::mcp::client_config(false));
-                    self.say(crate::tr!("已复制 MCP 配置", "MCP configuration copied"));
-                }
-                if ui.button(crate::tr!("复制 Codex 配置", "Copy Codex configuration")).clicked() {
-                    ui.ctx().copy_text(crate::mcp::client_config(true));
-                    self.say(crate::tr!("已复制 Codex 配置", "Codex configuration copied"));
+            let id = ui.make_persistent_id("mcp-client");
+            let mut codex = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(true);
+            settings_control_row_right(ui, crate::tr!("客户端", "Client"), |ui| {
+                let clients = [(true, "Codex"), (false, crate::tr!("通用 JSON", "Generic JSON"))];
+                if settings_segmented(ui, &mut codex, &clients, 92.0) {
+                    ui.data_mut(|data| data.insert_temp(id, codex));
                 }
             });
-            settings_hint(ui, crate::tr!("在本机 AI 客户端添加配置后，保持岛仔运行。", "Add the configuration to your local AI client and keep Daozai running."));
+            ui.add_space(4.0);
+            let config = crate::mcp::client_config(codex);
+            let mut preview = config.trim_end();
+            let rows = preview.lines().count();
+            ui.add(egui::TextEdit::multiline(&mut preview)
+                .font(egui::TextStyle::Monospace)
+                .desired_width(f32::INFINITY)
+                .desired_rows(rows));
+            let enabled = self.settings.mcp.enabled();
+            if !enabled {
+                settings_hint(ui, crate::tr!(
+                    "启用后可添加待办和提醒、查询日程、控制专注计时。",
+                    "Enabling gives the client access to tasks and reminders, calendar events, and the focus timer."
+                ));
+            }
+            ui.horizontal_wrapped(|ui| {
+                let copy = if enabled {
+                    crate::tr!("复制配置", "Copy configuration")
+                } else {
+                    crate::tr!("启用并复制配置", "Enable and copy configuration")
+                };
+                if ui.button(copy).clicked() {
+                    if !enabled {
+                        self.settings.mcp = crate::mcp::Permissions::ALL;
+                    }
+                    ui.ctx().copy_text(config);
+                    self.say(crate::tr!("已复制 MCP 配置", "MCP configuration copied"));
+                }
+                if enabled && ui.button(crate::tr!("停用服务", "Disable service")).clicked() {
+                    self.settings.mcp = Default::default();
+                }
+            });
+            if codex {
+                settings_hint(ui, crate::tr!(
+                    "把配置加到 Codex 的 config.toml，使用时保持岛仔运行。",
+                    "Add this to Codex’s config.toml. Keep Daozai running while you use it."
+                ));
+            } else {
+                settings_hint(ui, crate::tr!(
+                    "把配置加到本机客户端的 MCP 设置，使用时保持岛仔运行。",
+                    "Add this to your local client’s MCP settings. Keep Daozai running while you use it."
+                ));
+            }
+            if self.settings.mcp.enabled() {
+                ui.separator();
+                egui::CollapsingHeader::new(crate::tr!("工具权限", "Tool permissions")).show(ui, |ui| {
+                    ui.checkbox(&mut self.settings.mcp.todo_write, crate::tr!("添加待办和提醒", "Add tasks and reminders"));
+                    ui.checkbox(&mut self.settings.mcp.calendar_read, crate::tr!("查询日程", "Read calendar events"));
+                    ui.checkbox(&mut self.settings.mcp.focus_control, crate::tr!("控制专注计时", "Control the focus timer"));
+                });
+            }
         });
     }
 
