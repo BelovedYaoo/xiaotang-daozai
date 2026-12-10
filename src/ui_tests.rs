@@ -5598,10 +5598,63 @@ fn todo_keeps_a_single_completed_task_editable(){
 
 #[test]
 fn todo_inline_edit_reaches_scrolled_items_and_cancels_without_changes(){
-    let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.todos.items=(0..7).map(|i|crate::model::TodoItem::new(format!("任务 {i}"))).collect();
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);
-    for _ in 0..7{h.wheel(-24.0);}assert_eq!(h.app.page(),4,"滚到待办末尾也不能翻页");h.frame(vec![]);h.click_text("任务 6");assert_eq!(h.app.editing,Some(6));
-    h.frame(vec![egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);assert!(!h.app.is_editing());assert_eq!(h.app.todos.items[6].text,"任务 6");assert!(h.app.todos.items.iter().all(|t|t.done_on.is_none()));
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.todos.items = (0..7).map(|i| crate::model::TodoItem::new(format!("任务 {i}"))).collect();
+    h.app.show_page(4);
+    h.hover(H::local(300.0, 60.0), 1.0);
+
+    let hint = h.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == "滚轮查看" => Some(text.visual_bounding_rect()),
+        _ => None,
+    }).expect("溢出时应显示滚轮提示");
+    let bounds = crate::pages::TODO_LIST_RECT;
+    let list = Rect::from_min_max(H::local(bounds.min.x, bounds.min.y), H::local(bounds.max.x, bounds.max.y));
+    assert!(list.contains_rect(hint), "滚轮提示应在清单卡片内");
+    let last_visible = h.ctx.read_response(egui::Id::new(("card", true, ("todo", 2usize, "任务 2")))).unwrap().rect;
+    assert!(last_visible.bottom() <= hint.top(), "滚轮提示不能盖住最后一行");
+
+    h.click_text("任务 0");
+    h.app.buf = "任务 0 已修改".into();
+    for _ in 0..7 { h.wheel(-24.0); }
+    assert_eq!(h.app.page(), 4, "编辑时滚到待办末尾也不能翻页");
+    assert!(h.app.todo_input_rect.is_none(), "编辑行可以滚出视野");
+    assert_eq!(h.app.buf, "任务 0 已修改");
+    assert_eq!(h.app.todos.items[0].text, "任务 0", "浏览清单时不应提交草稿");
+
+    h.click_text("任务 6");
+    assert_eq!(h.app.editing, Some(6));
+    assert_eq!(h.app.todos.items[0].text, "任务 0 已修改");
+    h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+    assert!(!h.app.is_editing());
+    assert_eq!(h.app.todos.items[6].text, "任务 6");
+    assert!(h.app.todos.items.iter().all(|task| task.done_on.is_none()));
+}
+
+#[test]
+fn todo_inline_edit_switch_saves_the_previous_title_and_focuses_the_next() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.todos.items = ["第一项", "第二项", "第三项"].into_iter().map(crate::model::TodoItem::new).collect();
+    h.app.todos.items[0].due = Some("2026-10-29 10:00".into());
+    h.app.show_page(4);
+    h.hover(H::local(300.0, 60.0), 1.0);
+
+    h.click_text("第一项");
+    h.app.buf = "新标题".into();
+    h.click_text("第二项");
+    assert_eq!(h.app.editing, Some(1));
+    assert_eq!(h.app.todos.items[0].text, "新标题");
+    assert_eq!(h.app.todos.items[0].due.as_deref(), Some("2026-10-29 10:00"));
+    assert_eq!(crate::model::TodoList::load().items[0].text, "新标题");
+
+    h.app.buf.clear();
+    h.click_text("第三项");
+    assert_eq!(h.app.editing, Some(2));
+    assert_eq!(h.app.buf, "第三项");
+    assert_eq!(h.app.todos.items[1].text, "第二项", "清空后切换不能覆盖原任务");
+    h.frame(vec![egui::Event::Text("已修改".into())]);
+    assert!(h.app.buf.contains("已修改"), "切换后可以立即输入另一条");
 }
 
 #[test]
@@ -5633,7 +5686,7 @@ fn todo_inline_edit_keeps_the_selected_item_when_an_earlier_item_is_deleted(){
 fn todo_inline_edit_gallery(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_TODO_PREVIEW_DIR").expect("需指定预览目录"));std::fs::create_dir_all(&dest).unwrap();
     for skin in [crate::model::Skin::Classic,crate::model::Skin::Cream]{for editing in [false,true]{
-        let mut h=H::new();h.app.settings.skin=skin;h.app.todos.items=["整理会议资料","确认下一期要用的录屏和素材清单","回复设计评审意见"].into_iter().map(crate::model::TodoItem::new).collect();h.app.todos.items[2].done_on=Some("2026-11-06".into());h.app.show_page(4);
+        let mut h=H::new();h.app.settings.skin=skin;h.app.todos.items=["整理会议资料","确认下一期要用的录屏和素材清单","回复设计评审意见","整理周报"].into_iter().map(crate::model::TodoItem::new).collect();h.app.todos.items[2].done_on=Some("2026-11-06".into());h.app.show_page(4);
         if editing {h.app.editing=Some(1);h.app.buf=h.app.todos.items[1].text.clone();}
         let mut raster=feature_raster();shoot_feature(&mut h,&mut raster,&dest,&format!("todo-{}-{}",skin.key(),if editing{"edit"}else{"list"}),90,Some(H::local(104.0,85.0)),"2026-11-06");
     }}

@@ -2826,10 +2826,16 @@ impl App {
         let island_prompt_pending = self.plugins.island_prompt_pending();
         #[cfg(not(feature="sdk-js"))]
         let island_prompt_pending = false;
-        if !island_prompt_pending && !plugin_notice_detail && !self.is_editing() && page_hover && self.open && self.reveal > 0.95 {
+        let editing = self.is_editing();
+        let scrolling_todo_editor = self.page == TODO_PAGE && self.editing.is_some()
+            && env.cursor.is_some_and(|pointer| {
+                let cursor = pointer - (self.content_origin(win) + offset).to_vec2();
+                crate::pages::TODO_LIST_RECT.contains(cursor)
+            });
+        if !island_prompt_pending && !plugin_notice_detail && (!editing || scrolling_todo_editor) && page_hover && self.open && self.reveal > 0.95 {
             let (scroll, left, right, esc) = ctx.input(|i| (i.raw_scroll_delta.y, i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight), i.key_pressed(egui::Key::Escape)));
             if esc { self.hover_lock = true; }
-            if left || right {
+            if !editing && (left || right) {
                 self.wheel_delta=0.0;
                 self.navigate_page(right);
             } else if scroll!=0.0 {
@@ -2884,7 +2890,7 @@ impl App {
                             let changed=target!=*first;*first=target;changed
                         });
                         // 内容溢出时滚动列表并停在边界；未溢出时滚轮翻页。
-                        if !scrolled && !content_scrolls && self.t-self.wheel_page_at>=0.08 {
+                        if !editing && !scrolled && !content_scrolls && self.t-self.wheel_page_at>=0.08 {
                             self.navigate_page(next);
                             self.wheel_page_at=self.t;
                         }
@@ -3166,6 +3172,8 @@ impl App {
         if reveal > 0.9 && self.page == TODO_PAGE && self.page_e() > 0.25 {
             if let Some(rect) = self.todo_input_rect {
                 self.input_field(ui, rect, &mut cmds);
+            } else if self.editing.is_some() {
+                self.todo_input_focused = false;
             }
         }
 
@@ -5331,7 +5339,7 @@ impl App {
     pub(crate) fn save_todo_input(&mut self) {
         let text = self.buf.trim();
         if let Some(index) = self.editing {
-            if let Some(item) = self.todos.items.get_mut(index).filter(|_| !text.is_empty()) {
+            if let Some(item) = self.todos.items.get_mut(index).filter(|item| !text.is_empty() && item.text != text) {
                 item.text = text.to_owned();
                 self.todos.save();
             }
