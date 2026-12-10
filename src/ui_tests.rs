@@ -9410,7 +9410,7 @@ fn bluetooth_switch_clears_notices_and_restarts_with_fresh_baseline(){
 }
 
 #[test]
-#[ignore = "按需导出五套皮肤的预览图：DAOZAI_SKIN_PREVIEW_DIR=目录 cargo test skin_gallery -- --ignored"]
+#[ignore = "按需导出皮肤预览图：DAOZAI_SKIN_PREVIEW_DIR=目录 cargo test skin_gallery -- --ignored"]
 fn skin_gallery(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_SKIN_PREVIEW_DIR").expect("需指定预览目录"));
@@ -9427,7 +9427,10 @@ fn skin_gallery(){
             raster.buf[y*w+x]=c;
         }}
     };
-    for (skin,shape) in crate::model::Skin::ALL.into_iter().flat_map(|s|crate::model::IslandShape::ALL.map(|p|(s,p))) {
+    let filter = std::env::var("DAOZAI_SKINS").ok();
+    let skins = crate::model::Skin::ALL.into_iter()
+        .filter(|skin| filter.as_ref().is_none_or(|keys| keys.split(',').any(|key| key == skin.key())));
+    for (skin,shape) in skins.flat_map(|s|crate::model::IslandShape::ALL.map(|p|(s,p))) {
         for open in [false,true] {
             let mut h=H::new();h.app.settings.skin=skin;h.app.settings.island_shape=shape;h.app.settings.pet=true;h.app.opts.pet_idle=0.0;
             h.media=crate::smtc::NowPlaying{title:"Paper Boats".into(),artist:"The Lanterns".into(),position:64.0,duration:201.0,playing:true,..Default::default()};

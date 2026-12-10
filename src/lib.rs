@@ -38,6 +38,7 @@ mod local_calendar;
 mod lunar_calendar;
 mod calendar_editor;
 pub mod glass;
+mod animated_skin;
 pub mod skin_paint;
 pub mod icons;
 pub mod input;
