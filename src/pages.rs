@@ -25,21 +25,21 @@ struct TodoRowText {
 }
 
 impl TodoRowText {
-    fn new(c: &Card, item: &crate::model::TodoItem) -> Self {
-        let tag = c.fit(&crate::model::repeat_tag(item.repeat), size::TINY, W::Regular, 56.0);
+    fn new(c: &Card, title: &str, tag: &str) -> Self {
+        let tag = c.fit(tag, size::TINY, W::Regular, 56.0);
         let tag_width = if tag.is_empty() { 0.0 } else { c.text_w(&tag, size::TINY, W::Regular) + 6.0 };
-        let mut lines = c.wrap(&item.text, size::BODY, W::Regular, TODO_TITLE_WIDTH - tag_width, 2);
+        let mut lines = c.wrap(title, size::BODY, W::Regular, TODO_TITLE_WIDTH - tag_width, 2);
         if lines.len() == 2 {
             lines.truncate(1);
             let first = &mut lines[0];
-            let rest = &item.text[first.len()..];
+            let rest = &title[first.len()..];
             if rest.starts_with(['，','。','、','；','：','！','？','）','》','】','”','’']) && first.chars().nth(1).is_some() {
                 first.pop();
             } else if first.ends_with(|c: char| c.is_ascii_alphanumeric()) && rest.starts_with(|c: char| c.is_ascii_alphanumeric()) {
                 if let Some(space) = first.rfind(' ') { first.truncate(space + 1); }
             }
             // 标签只占第一行，续行使用完整宽度；显式换行保留在两行之间。
-            let rest = &item.text[first.len()..];
+            let rest = &title[first.len()..];
             let second = c.wrap(rest.strip_prefix('\n').unwrap_or(rest), size::BODY, W::Regular, TODO_TITLE_WIDTH, 2);
             if let Some(line) = second.first() {
                 lines.push(if second.len() == 1 { line.clone() } else { c.fit(&format!("{line}…"), size::BODY, W::Regular, TODO_TITLE_WIDTH) });
@@ -50,6 +50,29 @@ impl TodoRowText {
 
     fn height(&self) -> f32 {
         if self.lines.len() > 1 { 30.0 } else { 19.0 }
+    }
+
+    fn draw(&self, c: &Card, x: f32, y: f32, tag_color: Color32, checked: f32) {
+        let ink = mix(Color32::from_gray(235), Color32::from_gray(110), checked);
+        for (line, text) in self.lines.iter().enumerate() {
+            let line_y = y + line as f32 * 12.0;
+            let width = c.text(x, line_y + 3.8, text, size::BODY, W::Regular, ink, H::Left);
+            if line == 0 && !self.tag.is_empty() {
+                c.text(x + width + 5.0, y + 3.2, &self.tag, size::TINY, W::Regular, tag_color, H::Left);
+            }
+            if checked > 0.0 {
+                c.fill(x, line_y + 0.2, width * smoothstep(0.2, 1.0, checked), 1.0, 0.5, Color32::from_gray(110));
+            }
+        }
+    }
+
+    fn draw_synced(&self, c: &Card, task: &crate::calendar::Task, check_x: f32, text_x: f32, y: f32) {
+        let ink = if task.completed { theme::GREEN } else { theme::GRAY };
+        c.ring(check_x, y, 5.2, 1.3, ink);
+        if task.completed {
+            paint::check(c, check_x, y, 5.0, 1.0, 1.3, ink);
+        }
+        self.draw(c, text_x, y, theme::GRAY, if task.completed { 1.0 } else { 0.0 });
     }
 }
 
@@ -1082,6 +1105,15 @@ impl App {
     }
 
     // ================= 待办 =================
+    fn todo_row_layout(&self, c: &Card, index: usize) -> TodoRowText {
+        if let Some(item) = self.todos.items.get(index) {
+            TodoRowText::new(c, &item.text, &crate::model::repeat_tag(item.repeat))
+        } else {
+            let task = self.calendar.tasks().nth(index - self.todos.items.len()).unwrap();
+            TodoRowText::new(c, &task.title, crate::tr!("只读", "Read only"))
+        }
+    }
+
     pub(crate) fn page_todo(&mut self, c: &Card, env: &Env, _cmds: &mut Vec<Cmd>) {
         let glassy = self.glassy();
         let bounds = TODO_LIST_RECT;
@@ -1119,6 +1151,10 @@ impl App {
         c.fill(129.0, 54.0, 241.0, 1.0, 0.0, Color32::from_white_alpha(20));
 
         let (done, total) = self.todos.progress(&env.today);
+        let local_count = self.todos.items.len();
+        let synced_count = if self.settings.calendar_read_tasks && self.module_on(crate::app::CALENDAR_PAGE) {
+            self.calendar.tasks().count()
+        } else { 0 };
         let done_label = done.to_string();
         let total_label = format!("/{total}");
         let width = c.text_w(&done_label, size::HERO, W::Bold) + c.text_w(&total_label, 16.0, W::Regular);
@@ -1127,19 +1163,20 @@ impl App {
         let complete = done > 0 && done == total;
         let w = hc.text(42.0, 75.0, &done_label, size::HERO, W::Bold, if complete { theme::GREEN } else { theme::WHITE }, H::Left);
         hc.text(42.0 + w, 75.0, &total_label, 16.0, W::Regular, theme::GRAY, H::Left);
-        c.text(43.0, 89.0, crate::tr!("已完成", "Done"), size::SMALL, W::Regular, theme::GRAY, H::Left);
+        c.text(43.0, 89.0, if synced_count > 0 { crate::tr!("本机已完成", "Local done") } else { crate::tr!("已完成", "Done") }, size::SMALL, W::Regular, theme::GRAY, H::Left);
         c.fill(43.0, 96.0, 41.0, 3.0, 1.5, Color32::from_white_alpha(44));
         if done > 0 {
             c.fill(43.0, 96.0, 41.0 * done as f32 / total as f32, 3.0, 1.5, theme::GREEN);
         }
 
         // 今天未完成优先，已完成沉底；不在今天的重复待办变暗显示、不能勾选。
-        let order = self.todos.display_order(&env.today);
+        let mut order = self.todos.display_order(&env.today);
+        order.extend(local_count..local_count + synced_count);
         let mut top = 55.0;
         let cap = 3;
         // 只测末页的候选项就能确定滚动终点，小列表直接复用这些排版。
         let tail_start = order.len().saturating_sub(cap);
-        let tail: Vec<_> = order[tail_start..].iter().map(|&i| TodoRowText::new(c, &self.todos.items[i])).collect();
+        let tail: Vec<_> = order[tail_start..].iter().map(|&i| self.todo_row_layout(c, i)).collect();
         let overflow = tail_start > 0 || top + tail.iter().map(TodoRowText::height).sum::<f32>() > 123.0;
         let bottom = if overflow { 115.0 } else { 123.0 };
         let mut remaining = bottom - top;
@@ -1160,11 +1197,20 @@ impl App {
             let layout = if index >= tail_start {
                 &tail[index - tail_start]
             } else {
-                measured = TodoRowText::new(c, &self.todos.items[i]);
+                measured = self.todo_row_layout(c, i);
                 &measured
             };
             let height = layout.height();
             if top + height > bottom { break; }
+            if i >= local_count {
+                let task = self.calendar.tasks().nth(i - local_count).unwrap();
+                layout.draw_synced(c, task, 136.0, TODO_TITLE_X, top + 9.5);
+                let due = task.due.as_ref().map(|date| crate::tr!("\n截止：{date}", "\nDue: {date}";)).unwrap_or_default();
+                c.hit(127.0, top, 243.0, height, ("todo-synced", i))
+                    .on_hover_text(crate::tr!("{title}\nCalDAV · 只读{due}", "{title}\nCalDAV · Read only{due}"; title=task.title));
+                top += height;
+                continue;
+            }
             let item = self.todos.items[i].clone();
             let today_item = item.scheduled_on(&env.today);
             let y = top + 9.5;
@@ -1212,17 +1258,7 @@ impl App {
                     self.todo_input_rect = Some(c.rect(TODO_TITLE_X, top + 1.0, TODO_TITLE_WIDTH, 17.0));
                 }
             } else {
-                let tcol = mix(Color32::from_gray(235), Color32::from_gray(110), ct);
-                for (line, text) in layout.lines.iter().enumerate() {
-                    let line_y = y + line as f32 * 12.0;
-                    let tw = rc.text(TODO_TITLE_X, line_y + 3.8, text, size::BODY, W::Regular, tcol, H::Left);
-                    if line == 0 && !layout.tag.is_empty() {
-                        rc.text(TODO_TITLE_X + tw + 5.0, y + 3.2, &layout.tag, size::TINY, W::Regular, if today_item { theme::BLUE } else { theme::GRAY }, H::Left);
-                    }
-                    if ct > 0.0 {
-                        c.fill(TODO_TITLE_X, line_y + 0.2, tw * smoothstep(0.2, 1.0, ct), 1.0, 0.5, Color32::from_gray(110));
-                    }
-                }
+                layout.draw(&rc, TODO_TITLE_X, y, if today_item { theme::BLUE } else { theme::GRAY }, ct);
             }
 
             let reminder_clicked = if editing_here {
