@@ -233,8 +233,12 @@ END:VCALENDAR]]></c:calendar-data>
         });
         let config = Config { provider: Provider::Custom, username: "mock-account".into(),
             href: Some(format!("{base}events/")), server: Some(base) };
-        let result = fetch(&config, "mock-password");
+        let service = crate::calendar::Service::start();
+        service.test_tasks(1, config.clone(), "mock-password".into());
+        let event = service.ev.recv_timeout(Duration::from_secs(5)).unwrap();
         worker.join().unwrap();
+        let crate::calendar::Event::TasksTested { id: 1, config: tested, result } = event else { panic!("未返回待办连接结果"); };
+        assert_eq!(tested, config);
         let batch = result.unwrap();
         assert!(batch.warning.is_empty());
         assert_eq!(batch.tasks, [

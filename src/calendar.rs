@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use chrono::{Datelike, NaiveDate};
 
 pub const SERVICE: &str = "Daozai.Calendar";
+const TASK_SERVICE: &str = "Daozai.Calendar.Tasks";
 /// 开启自动同步时每 5 分钟更新一次。
 const SYNC_SECS: u64 = 300;
 /// 只取未来 24 小时。
@@ -266,23 +267,60 @@ pub fn select_provider(provider: Provider) -> Result<(), String> {
 pub fn save_connection(cfg: &Config, password: &str, old: Option<&Config>) -> Result<(), String> {
     let saved = load_configs().into_iter().find(|saved| saved.provider == cfg.provider);
     let old = saved.as_ref().or(old.filter(|old| old.provider == cfg.provider));
+    save_scoped_connection(cfg, password, old, SERVICE, || save_config(cfg))
+}
+
+fn save_scoped_connection(
+    cfg: &Config, password: &str, old: Option<&Config>, service: &str,
+    persist: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
     let same_account = old.is_some_and(|old|
         old.provider == cfg.provider && old.username.eq_ignore_ascii_case(&cfg.username));
-    let previous_password = secrets::load(cfg).ok();
-    secrets::save(cfg, password)?;
-    if let Err(error) = save_config(cfg) {
+    let previous_password = secrets::load_for(service, cfg).ok();
+    secrets::save_for(service, cfg, password)?;
+    if let Err(error) = persist() {
         if let Some(password) = previous_password {
-            if let Err(restore) = secrets::save(cfg, &password) {
+            if let Err(restore) = secrets::save_for(service, cfg, &password) {
                 return Err(crate::tr!("{error}；恢复原凭据失败：{restore}", "{error}. Could not restore the saved credentials: {restore}";));
             }
         } else {
-            secrets::delete(cfg);
+            secrets::delete_for(service, cfg);
         }
         return Err(error);
     }
     if let Some(old) = old.filter(|_| !same_account) {
-        secrets::delete(old);
+        secrets::delete_for(service, old);
     }
+    Ok(())
+}
+
+fn task_config_path() -> std::path::PathBuf {
+    crate::model::config_dir().join("caldav-tasks.json")
+}
+
+pub(crate) fn load_task_config() -> Option<Config> {
+    let bytes = std::fs::read(task_config_path()).ok()?;
+    decode_config(&bytes).filter(|config| !config.provider.exchange())
+}
+
+pub(crate) fn save_task_connection(cfg: &Config, password: &str) -> Result<(), String> {
+    save_scoped_connection(cfg, password, load_task_config().as_ref(), TASK_SERVICE, || {
+        let path = task_config_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| crate::tr!("创建配置目录失败：{e}", "Could not create the settings folder: {e}";))?;
+        }
+        crate::model::atomic_write(&path, &encode_config(cfg))
+            .map_err(|e| crate::tr!("写配置失败：{e}", "Could not save the task connection: {e}";))
+    })
+}
+
+pub(crate) fn forget_task_connection(cfg: &Config) -> Result<(), String> {
+    if let Err(error) = std::fs::remove_file(task_config_path()) {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(crate::tr!("断开待办账号失败：{error}", "Could not disconnect the task account: {error}";));
+        }
+    }
+    secrets::delete_for(TASK_SERVICE, cfg);
     Ok(())
 }
 
@@ -299,19 +337,28 @@ pub fn forget_config() -> Result<(), String> {
 pub mod secrets {
     /// 凭据只进 Windows 凭据管理器；键是「平台:用户名」，值是密码。
     pub fn save(cfg: &super::Config, password: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new(super::SERVICE, &name(cfg))
+        save_for(super::SERVICE, cfg, password)
+    }
+    pub(super) fn save_for(service: &str, cfg: &super::Config, password: &str) -> Result<(), String> {
+        let entry = keyring::Entry::new(service, &name(cfg))
             .map_err(|e| crate::tr!("凭据管理器不可用：{e}", "Credential Manager unavailable: {e}";))?;
         entry.set_password(password).map_err(|e| crate::tr!("保存密码失败：{e}", "Could not save the password: {e}";))
     }
 
     pub fn load(cfg: &super::Config) -> Result<String, String> {
-        let entry = keyring::Entry::new(super::SERVICE, &name(cfg))
+        load_for(super::SERVICE, cfg)
+    }
+    pub(super) fn load_for(service: &str, cfg: &super::Config) -> Result<String, String> {
+        let entry = keyring::Entry::new(service, &name(cfg))
             .map_err(|e| crate::tr!("凭据管理器不可用：{e}", "Credential Manager unavailable: {e}";))?;
         entry.get_password().map_err(|_| crate::tr!("没有保存密码", "No saved password").to_string())
     }
 
     pub fn delete(cfg: &super::Config) {
-        if let Ok(entry) = keyring::Entry::new(super::SERVICE, &name(cfg)) {
+        delete_for(super::SERVICE, cfg);
+    }
+    pub(super) fn delete_for(service: &str, cfg: &super::Config) {
+        if let Ok(entry) = keyring::Entry::new(service, &name(cfg)) {
             let _ = entry.delete_credential();
         }
     }
@@ -323,13 +370,22 @@ pub mod secrets {
 
 #[cfg(not(windows))]
 pub mod secrets {
-    pub fn save(_cfg: &super::Config, _password: &str) -> Result<(), String> {
+    pub fn save(cfg: &super::Config, password: &str) -> Result<(), String> {
+        save_for(super::SERVICE, cfg, password)
+    }
+    pub(super) fn save_for(_service: &str, _cfg: &super::Config, _password: &str) -> Result<(), String> {
         Err(crate::tr!("仅 Windows 支持凭据管理器", "Credential Manager is available on Windows").into())
     }
-    pub fn load(_cfg: &super::Config) -> Result<String, String> {
+    pub fn load(cfg: &super::Config) -> Result<String, String> {
+        load_for(super::SERVICE, cfg)
+    }
+    pub(super) fn load_for(_service: &str, _cfg: &super::Config) -> Result<String, String> {
         Err(crate::tr!("仅 Windows 支持凭据管理器", "Credential Manager is available on Windows").into())
     }
-    pub fn delete(_cfg: &super::Config) {}
+    pub fn delete(cfg: &super::Config) {
+        delete_for(super::SERVICE, cfg);
+    }
+    pub(super) fn delete_for(_service: &str, _cfg: &super::Config) {}
 }
 
 // ---------------------------------------------------------------- 粘贴拆分
@@ -1274,15 +1330,22 @@ fn looks_like_uuid(s: &str) -> bool {
 
 // ---------------------------------------------------------------- 后台服务
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SyncScope {
+    Events,
+    Tasks { dedicated: bool },
+}
+
 #[derive(Clone)]
-pub enum Cmd {
+enum Cmd {
     /// 配置变化（空列表 = 关闭）。
-    Configure(Vec<Config>, bool, bool),
+    Configure(Vec<Config>, bool, SyncScope),
     /// 立即同步一次。
     SyncNow,
     ViewMonth(NaiveDate),
     /// 用临时密码试连，成功后界面才落盘。
     Test(Config, String),
+    TestTasks(u64, Config, String),
 }
 
 pub enum Event {
@@ -1290,7 +1353,8 @@ pub enum Event {
     Test { ok: bool, message: String, count: usize, config: Option<Config> },
     /// 一次成功同步。
     Synced { config: Config, events: Vec<crate::mail::Meeting>, at: String },
-    TasksLoaded { config: Config, result: Result<TaskBatch, String> },
+    TasksLoaded { config: Config, dedicated: bool, result: Result<TaskBatch, String> },
+    TasksTested { id: u64, config: Config, result: Result<TaskBatch, String> },
     MonthLoaded { config: Config, month: NaiveDate, result: Result<Vec<crate::mail::Meeting>, String> },
     /// 更新同步提示。近期日程读取成功时发送，即使没有可用数据更新缓存。
     Warning {config:Config,month:Option<NaiveDate>,message:String},
@@ -1314,11 +1378,12 @@ impl Service {
     }
 
     pub fn configure(&self, cfg: Vec<Config>, auto_sync: bool) {
-        self.configure_with_tasks(cfg, auto_sync, false);
+        let _ = self.cmd.send(Cmd::Configure(cfg, auto_sync, SyncScope::Events));
     }
 
-    pub fn configure_with_tasks(&self, cfg: Vec<Config>, auto_sync: bool, read_tasks: bool) {
-        let _ = self.cmd.send(Cmd::Configure(cfg, auto_sync, read_tasks));
+    pub fn configure_tasks(&self, mut cfg: Vec<Config>, auto_sync: bool, dedicated: bool) {
+        cfg.retain(|config| !config.provider.exchange());
+        let _ = self.cmd.send(Cmd::Configure(cfg, auto_sync, SyncScope::Tasks { dedicated }));
     }
 
     pub fn sync_now(&self) {
@@ -1333,6 +1398,10 @@ impl Service {
         let _ = self.cmd.send(Cmd::Test(cfg, password));
     }
 
+    pub fn test_tasks(&self, id: u64, cfg: Config, password: String) {
+        let _ = self.cmd.send(Cmd::TestTasks(id, cfg, password));
+    }
+
     pub fn try_recv(&self) -> Option<Event> {
         self.ev.try_recv().ok()
     }
@@ -1342,10 +1411,10 @@ fn run(cmd_rx: Receiver<Cmd>, ev: Sender<Event>) {
     run_with(cmd_rx, ev, Duration::from_secs(SYNC_SECS), sync_once);
 }
 
-fn run_with(cmd_rx: Receiver<Cmd>, ev: Sender<Event>, interval: Duration, mut sync: impl FnMut(&Config, Option<NaiveDate>, bool, &Sender<Event>)) {
+fn run_with(cmd_rx: Receiver<Cmd>, ev: Sender<Event>, interval: Duration, mut sync: impl FnMut(&Config, Option<NaiveDate>, SyncScope, &Sender<Event>)) {
     let mut cfg: Vec<Config> = Vec::new();
     let mut auto_sync = true;
-    let mut read_tasks = false;
+    let mut scope = SyncScope::Events;
     let mut next: Option<Instant> = None;
     let mut month = None;
     loop {
@@ -1354,18 +1423,19 @@ fn run_with(cmd_rx: Receiver<Cmd>, ev: Sender<Event>, interval: Duration, mut sy
             None => cmd_rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         let mut dirty = false;
-        let mut sync_tasks = true;
         match message {
-            Ok(Cmd::Configure(c, enabled, tasks)) => {
-                dirty = !c.is_empty() && (c != cfg || enabled && !auto_sync || tasks && !read_tasks);
+            Ok(Cmd::Configure(c, enabled, new_scope)) => {
+                dirty = !c.is_empty() && (c != cfg || enabled && !auto_sync || new_scope != scope);
                 cfg = c;
                 auto_sync = enabled;
-                read_tasks = tasks;
+                scope = new_scope;
                 if !auto_sync || cfg.is_empty() { next = None; }
-                if cfg.is_empty() { month = None; }
+                if cfg.is_empty() || scope != SyncScope::Events { month = None; }
             }
             Ok(Cmd::SyncNow) => dirty = true,
-            Ok(Cmd::ViewMonth(date)) => { month = Some(month_start(date)); dirty = true; sync_tasks = false; }
+            Ok(Cmd::ViewMonth(date)) => {
+                if scope == SyncScope::Events { month = Some(month_start(date)); dirty = true; }
+            }
             Ok(Cmd::Test(c, password)) => {
                 let ev = ev.clone();
                 let _ = std::thread::Builder::new()
@@ -1383,6 +1453,13 @@ fn run_with(cmd_rx: Receiver<Cmd>, ev: Sender<Event>, interval: Duration, mut sy
                         let _ = ev.send(Event::Test { ok, message, count, config });
                     });
             }
+            Ok(Cmd::TestTasks(id, config, password)) => {
+                let ev = ev.clone();
+                let _ = std::thread::Builder::new().name("daozai-caldav-tasks-test".into()).spawn(move || {
+                    let result = tasks::fetch(&config, &password).map_err(|error| error.message);
+                    let _ = ev.send(Event::TasksTested { id, config, result });
+                });
+            }
             Err(RecvTimeoutError::Timeout) => dirty = true,
             Err(RecvTimeoutError::Disconnected) => return,
         }
@@ -1390,7 +1467,7 @@ fn run_with(cmd_rx: Receiver<Cmd>, ev: Sender<Event>, interval: Duration, mut sy
             continue;
         }
         if cfg.is_empty() { continue; }
-        for c in &cfg { sync(c, month, sync_tasks && read_tasks && !c.provider.exchange(), &ev); }
+        for c in &cfg { sync(c, month, scope, &ev); }
         next = auto_sync.then(|| Instant::now() + interval);
     }
 }
@@ -1398,16 +1475,23 @@ fn run_with(cmd_rx: Receiver<Cmd>, ev: Sender<Event>, interval: Duration, mut sy
 fn sync_once(
     cfg: &Config,
     month: Option<NaiveDate>,
-    read_tasks: bool,
+    scope: SyncScope,
     ev: &Sender<Event>,
 ) {
+    if let SyncScope::Tasks { dedicated } = scope {
+        let service = if dedicated { TASK_SERVICE } else { SERVICE };
+        let result = secrets::load_for(service, cfg).and_then(|password| {
+            tasks::fetch(cfg, &password).map_err(|error| error.message)
+        });
+        let _ = ev.send(Event::TasksLoaded { config: cfg.clone(), dedicated, result });
+        return;
+    }
     let password = match secrets::load(cfg) {
         Ok(p) => p,
         Err(e) => {
             // 没配置凭据：静默，只记日志。
             eprintln!("[calendar] 凭据不可用：{e}");
             let _ = ev.send(Event::Failed { config:cfg.clone(),message: e.clone() });
-            if read_tasks { let _ = ev.send(Event::TasksLoaded { config: cfg.clone(), result: Err(e.clone()) }); }
             if let Some(month) = month { let _ = ev.send(Event::MonthLoaded { config: cfg.clone(), month, result: Err(e) }); }
             return;
         }
@@ -1424,10 +1508,6 @@ fn sync_once(
             eprintln!("[calendar] 同步失败：{}", e.message);
             let _ = ev.send(Event::Failed { config:cfg.clone(),message: e.message });
         }
-    }
-    if read_tasks {
-        let result = tasks::fetch(cfg, &password).map_err(|error| error.message);
-        let _ = ev.send(Event::TasksLoaded { config: cfg.clone(), result });
     }
     if let Some(month) = month {
         let fetched=fetch_month(cfg,&password,month);
@@ -1955,16 +2035,16 @@ mod tests {
             ev.send(Event::Synced{config:cfg.clone(),events:vec![],at:String::new()}).unwrap();
         }));
         let config=Config{provider:Provider::Feishu,username:"demo".into(),href:None,server:None};
-        cmd.send(Cmd::Configure(vec![config.clone()],false,false)).unwrap();
+        cmd.send(Cmd::Configure(vec![config.clone()],false,SyncScope::Events)).unwrap();
         events.recv_timeout(Duration::from_secs(1)).expect("新连接应同步一次");
         assert!(matches!(events.recv_timeout(Duration::from_millis(120)),Err(RecvTimeoutError::Timeout)));
         cmd.send(Cmd::SyncNow).unwrap();
         events.recv_timeout(Duration::from_secs(1)).expect("关闭自动同步后仍能手动同步");
         assert!(matches!(events.recv_timeout(Duration::from_millis(120)),Err(RecvTimeoutError::Timeout)));
-        cmd.send(Cmd::Configure(vec![config.clone()],true,false)).unwrap();
+        cmd.send(Cmd::Configure(vec![config.clone()],true,SyncScope::Events)).unwrap();
         events.recv_timeout(Duration::from_secs(1)).expect("开启后应立即更新");
         events.recv_timeout(Duration::from_secs(1)).expect("开启后应继续定期更新");
-        cmd.send(Cmd::Configure(vec![config],false,false)).unwrap();
+        cmd.send(Cmd::Configure(vec![config],false,SyncScope::Events)).unwrap();
         // 等工作线程处理关闭指令，并排空恰好已经完成的一次同步。
         let _=events.recv_timeout(Duration::from_millis(120));
         assert!(matches!(events.recv_timeout(Duration::from_millis(120)),Err(RecvTimeoutError::Timeout)));
@@ -1974,31 +2054,32 @@ mod tests {
     }
 
     #[test]
-    fn caldav_tasks_follow_the_sync_switch_without_querying_exchange_or_on_month_changes() {
+    fn caldav_tasks_sync_independently_without_loading_months_or_exchange() {
         let (cmd, receiver) = channel();
-        let (event_sender, _) = channel();
+        let (event_sender, event_receiver) = channel();
+        let service = Service { cmd, ev: event_receiver };
         let (observed, requests) = channel();
         let worker = std::thread::spawn(move || {
-            run_with(receiver, event_sender, Duration::from_secs(60), |config, _, tasks, _| {
-                observed.send((config.provider, tasks)).unwrap();
+            run_with(receiver, event_sender, Duration::from_secs(60), |config, month, scope, _| {
+                observed.send((config.provider, month, scope)).unwrap();
             });
         });
         let caldav = Config { provider: Provider::Custom, username: "mock".into(), href: None, server: None };
         let exchange = Config { provider: Provider::Exchange, ..caldav.clone() };
-        let accounts = vec![caldav, exchange];
+        let accounts = vec![caldav.clone(), exchange];
         let next = || requests.recv_timeout(Duration::from_secs(1)).unwrap();
-        cmd.send(Cmd::Configure(accounts.clone(), false, false)).unwrap();
-        assert_eq!([next(), next()], [(Provider::Custom, false), (Provider::Exchange, false)]);
-        cmd.send(Cmd::Configure(accounts.clone(), false, true)).unwrap();
-        assert_eq!([next(), next()], [(Provider::Custom, true), (Provider::Exchange, false)]);
-        cmd.send(Cmd::ViewMonth("2026-12-01".parse().unwrap())).unwrap();
-        assert_eq!([next(), next()], [(Provider::Custom, false), (Provider::Exchange, false)]);
-        cmd.send(Cmd::SyncNow).unwrap();
-        assert_eq!([next(), next()], [(Provider::Custom, true), (Provider::Exchange, false)]);
-        cmd.send(Cmd::Configure(accounts, false, false)).unwrap();
-        cmd.send(Cmd::SyncNow).unwrap();
-        assert_eq!([next(), next()], [(Provider::Custom, false), (Provider::Exchange, false)]);
-        drop(cmd);
+        let dedicated = SyncScope::Tasks { dedicated: true };
+        let shared = SyncScope::Tasks { dedicated: false };
+        service.configure_tasks(vec![caldav], false, true);
+        assert_eq!(next(), (Provider::Custom, None, dedicated));
+        service.configure_tasks(accounts, false, false);
+        assert_eq!(next(), (Provider::Custom, None, shared));
+        service.view_month("2026-12-01".parse().unwrap());
+        assert!(matches!(requests.recv_timeout(Duration::from_millis(80)), Err(RecvTimeoutError::Timeout)));
+        service.sync_now();
+        assert_eq!(next(), (Provider::Custom, None, shared));
+        assert!(matches!(requests.recv_timeout(Duration::from_millis(80)), Err(RecvTimeoutError::Timeout)));
+        drop(service);
         worker.join().unwrap();
     }
 
@@ -2012,7 +2093,7 @@ mod tests {
         }));
         let feishu=Config{provider:Provider::Feishu,username:"demo".into(),href:None,server:None};
         let ding=Config{provider:Provider::DingTalk,..feishu.clone()};
-        cmd.send(Cmd::Configure(vec![feishu,ding.clone()],false,false)).unwrap();
+        cmd.send(Cmd::Configure(vec![feishu,ding.clone()],false,SyncScope::Events)).unwrap();
         assert!(matches!(events.recv_timeout(Duration::from_secs(1)).unwrap(),Event::Failed{..}));
         assert!(matches!(events.recv_timeout(Duration::from_secs(1)).unwrap(),Event::Synced{config,..} if config==ding));
         drop(cmd);worker.join().unwrap();
