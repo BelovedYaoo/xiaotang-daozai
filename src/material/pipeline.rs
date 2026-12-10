@@ -363,6 +363,11 @@ mod tests {
     }
 
     #[test]
+    fn built_in_lens_shader_validates_with_the_material_prelude() {
+        validate_shader(&format!("{PRELUDE}\n{}", super::super::GLASS_LENS_SHADER)).unwrap();
+    }
+
+    #[test]
     fn debug_shader_validates_and_matches_rust_frame_layout() {
         let module = validate_shader(&format!("{PRELUDE}\n{DEBUG_SHADER}")).unwrap();
         let frame_type = module
@@ -480,8 +485,8 @@ mod tests {
         shape: egui::Shape,
     ) -> Vec<u8> {
         let size = wgpu::Extent3d {
-            width: SIDE,
-            height: SIDE,
+            width: capture.width() as u32,
+            height: capture.height() as u32,
             depth_or_array_layers: 1,
         };
         let target = state.device.create_texture(&wgpu::TextureDescriptor {
@@ -497,7 +502,7 @@ mod tests {
         let view = target.create_view(&Default::default());
         let staging = state.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
-            size: (SIDE * SIDE * 4) as u64,
+            size: (size.width * size.height * 4) as u64,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -512,7 +517,7 @@ mod tests {
             },
         }];
         let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [SIDE, SIDE],
+            size_in_pixels: [size.width, size.height],
             pixels_per_point: 1.0,
         };
         let mut renderer = state.renderer.write();
@@ -535,8 +540,8 @@ mod tests {
                 buffer: &staging,
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
-                    bytes_per_row: Some(SIDE * 4),
-                    rows_per_image: Some(SIDE),
+                    bytes_per_row: Some(size.width * 4),
+                    rows_per_image: Some(size.height),
                 },
             },
             size,
@@ -552,6 +557,83 @@ mod tests {
         let pixels = slice.get_mapped_range().to_vec();
         staging.unmap();
         pixels
+    }
+
+    #[test]
+    #[ignore = "需要本机 Direct3D 12，显式验证真实底片的位移"]
+    fn dx12_lens_bends_the_backdrop_and_keeps_its_outline() {
+        let state = dx12_state();
+        let mut pipeline = Pipeline::new(&state, super::super::GLASS_LENS_SHADER).unwrap();
+        let capture = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(SIDE as f32));
+        let body = egui::Rect::from_min_size(egui::pos2(6.0, 12.0), egui::vec2(52.0, 40.0));
+        let geometry = super::super::Geometry::from_rects(body, capture, (0, 0), 1.0).unwrap();
+        let frame = Frame {
+            capture: [0.0, 0.0, SIDE as f32, SIDE as f32],
+            body: geometry.body,
+            shape: [11.0, 0.0, -1.0, -1.0],
+            env: [0.0, 0.2, 1.0, 1.0],
+            ..Default::default()
+        };
+        let mut plate = CleanPlate {
+            geometry,
+            bgra: [18, 18, 18, 255].repeat((SIDE * SIDE) as usize),
+            brightness: 0.2,
+            revision: 1,
+        };
+        let shape = pipeline.callback(capture, frame, &plate, Dock::Top).unwrap();
+        let dark = render_pixels(&state, capture, shape);
+        for row in plate.bgra.chunks_exact_mut(SIDE as usize * 4) {
+            row[41 * 4 + 1] = 220;
+        }
+        plate.revision += 1;
+        let shape = pipeline.callback(capture, frame, &plate, Dock::Top).unwrap();
+        let stripe = render_pixels(&state, capture, shape);
+        let row = (SIDE as usize * 32) * 4;
+        let green_delta = |x: usize| i16::from(stripe[row + x * 4 + 1]) - i16::from(dark[row + x * 4 + 1]);
+        let peak = (34..50).max_by_key(|&x| green_delta(x)).unwrap();
+        assert!(peak > 41 && green_delta(peak) > 40, "桌面竖线未折射：{peak}");
+        assert_eq!(&stripe[..4], &[0, 0, 0, 0]);
+        assert_eq!(stripe[row + 32 * 4 + 3], 255);
+
+        if let Some(path) = std::env::var_os("DAOZAI_LENS_PREVIEW") {
+            let (width, height) = (512, 192);
+            let capture = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+            let body = egui::Rect::from_min_size(egui::pos2(30.0, 29.0), egui::vec2(452.0, 134.0));
+            let geometry = super::super::Geometry::from_rects(body, capture, (0, 0), 1.0).unwrap();
+            let mut bgra = Vec::new();
+            for y in 0..height {
+                for x in 0..width {
+                    let color = if x % 32 <= 1 || y % 32 <= 1 {
+                        [164, 145, 120, 255]
+                    } else if x > 248 && y > 22 && y < 166 {
+                        [68, 52, 35, 255]
+                    } else {
+                        [28, 25, 22, 255]
+                    };
+                    bgra.extend_from_slice(&color);
+                }
+            }
+            let plate = CleanPlate { geometry, bgra, brightness: 0.23, revision: 3 };
+            let frame = Frame {
+                capture: [0.0, 0.0, width as f32, height as f32],
+                body: geometry.body,
+                shape: [36.0, 0.0, -1.0, -1.0],
+                env: [0.0, 0.23, 2.4, 1.0],
+                ..Default::default()
+            };
+            let shape = pipeline.callback(capture, frame, &plate, Dock::Top).unwrap();
+            let mut lens = render_pixels(&state, capture, shape);
+            let swizzle = matches!(state.target_format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+            for (pixel, background) in lens.chunks_exact_mut(4).zip(plate.bgra.chunks_exact(4)) {
+                if swizzle { pixel.swap(0, 2); }
+                let keep = 255 - u16::from(pixel[3]);
+                for index in 0..3 {
+                    pixel[index] = pixel[index].saturating_add((u16::from(background[2 - index]) * keep / 255) as u8);
+                }
+                pixel[3] = 255;
+            }
+            image::save_buffer(path, &lens, width, height, image::ColorType::Rgba8).unwrap();
+        }
     }
 
     #[test]

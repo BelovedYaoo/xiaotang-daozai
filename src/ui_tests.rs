@@ -48,6 +48,31 @@ fn appearance_skin_plugin_preserves_the_builtin_skin_shape_and_dock() {
     assert_eq!(h.app.settings.dock, Dock::Bottom);
 }
 
+#[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+#[test]
+fn built_in_lens_uses_material_without_changing_renderer_preference() {
+    use crate::{model::Skin, sdk_spike::local::appearance_assets::Kind};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    let mut h = H::new();
+    h.app.settings.skin = Skin::GlassLens;
+    h.app.settings.render_compat = false;
+    let material = h.app.material_spec().unwrap();
+    assert_eq!(material.id, crate::material::GLASS_LENS_ID);
+    assert!(!material.controls && !material.glass_foreground);
+    assert_eq!(h.app.preview_fill().a(), 174);
+    assert!(!h.app.settings.render_compat);
+
+    let path = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/spike/examples/celadon-skin/plugin.json"));
+    let id = "example.celadon-skin";
+    h.app.plugins.install(path).unwrap();
+    h.app.plugins.enable(id, true).unwrap();
+    h.app.plugins.select_appearance(Kind::Skin, Some(id)).unwrap();
+    assert!(h.app.material_spec().is_none());
+    assert!(crate::sdk_spike::LocalPlugins::startup_has_selected_skin(
+        &crate::model::config_dir().join("local-plugins")
+    ));
+}
+
 #[cfg(all(windows, feature = "sdk-material"))]
 #[test]
 fn material_waiting_for_capture_uses_base_skin_and_resumes_glass_when_ready() {

@@ -1383,6 +1383,9 @@ impl App {
 
     #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
     pub fn material_spec(&self) -> Option<crate::sdk_spike::local::MaterialSpec<'_>> {
+        if self.effective_skin() == model::Skin::GlassLens {
+            return Some(crate::material::glass_lens_spec(bar::animations_enabled()));
+        }
         self.plugins.active_material()
     }
 
@@ -3970,7 +3973,8 @@ impl App {
             model::Skin::GlassLight=>{let [r,g,b]=glass::LIGHT_GROUND.map(|v|(v*255.0).round() as u8);Color32::from_rgba_unmultiplied(r,g,b,alpha)}
             model::Skin::Cream=>{let [r,g,b]=crate::skin_paint::CREAM.paper;Color32::from_rgb(r,g,b)}
             model::Skin::Classic=>Color32::BLACK,
-            model::Skin::StarRain|model::Skin::GlassLens|model::Skin::DeepSea=>crate::animated_skin::BASE,
+            model::Skin::StarRain|model::Skin::DeepSea=>crate::animated_skin::BASE,
+            model::Skin::GlassLens=>Color32::from_rgba_unmultiplied(16,17,22,174),
             model::Skin::Fluid=>self.fluid.compose(0.5,0.5,1.0,1.0,0.0),
         }
     }

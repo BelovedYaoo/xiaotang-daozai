@@ -225,8 +225,8 @@ impl Shell {
             self.material_failed = false;
         }
         // 通用设置的兼容渲染开关在重启时切换后端，期间沿用当前已加载的材质。
-        let Some(spec) = spec.filter(|spec| self.app.settings.render_compat
-            || self.app.material_active_id.as_deref() == Some(spec.id)) else {
+        let Some(spec) = spec.filter(|spec| spec.id == daozai::material::GLASS_LENS_ID
+            || self.app.settings.render_compat || self.app.material_active_id.as_deref() == Some(spec.id)) else {
             if self.material.take().is_some() {
                 self.app.material_active_id = None;
                 self.material_source = None;
@@ -251,6 +251,7 @@ impl Shell {
             }
             return;
         };
+        let installed = spec.id != daozai::material::GLASS_LENS_ID;
         match Runtime::load(state, spec.source, options) {
             Ok(runtime) => {
                 self.material_source = Some(spec.source.to_owned());
@@ -263,7 +264,7 @@ impl Shell {
                 self.material_source = None;
                 self.material_failed = true;
                 Self::restore_capture_preference(&mut self.app, self.native.as_mut());
-                disable_material(&mut self.app, ctx, error, true);
+                disable_material(&mut self.app, ctx, error, installed);
             }
         }
     }
@@ -340,10 +341,12 @@ impl Shell {
             }
             window
         };
+        #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
+        let builtin_lens = app.effective_skin() == daozai::model::Skin::GlassLens;
         #[cfg(all(windows, feature = "sdk-material"))]
         if let Some(error) = daozai::material::take_startup_failure() {
             #[cfg(feature = "sdk-js")]
-            if !material_debug {
+            if !material_debug && !builtin_lens {
                 persist_material_failure(&mut app);
             }
             app.alert("材质加载失败", error, 0, false);
@@ -352,13 +355,15 @@ impl Shell {
         } else {
             #[cfg(feature = "sdk-js")]
             if !material_debug
-                && app.settings.render_compat
+                && (app.settings.render_compat || builtin_lens)
                 && app.material_spec().is_some()
                 && native.as_ref().and_then(daozai::native::Window::material_window).is_none()
             {
                 let error = daozai::tr!("无法使用 Direct3D 12 透明交换链，已恢复普通绘制", "Direct3D 12 transparency is unavailable. Standard rendering restored.");
                 daozai::material::Runtime::report_failure(error);
-                persist_material_failure(&mut app);
+                if !builtin_lens {
+                    persist_material_failure(&mut app);
+                }
                 app.alert("材质加载失败", error, 0, false);
             }
         }
@@ -1205,9 +1210,13 @@ impl eframe::App for Shell {
                 }
                 Err(error) => {
                     self.material = None;
-                    let installed = self.app.material_active_id.take().is_some();
+                    let active = self.app.material_active_id.take();
                     #[cfg(feature = "sdk-js")]
-                    if installed {
+                    let installed = active.as_deref().is_some_and(|id| id != daozai::material::GLASS_LENS_ID);
+                    #[cfg(not(feature = "sdk-js"))]
+                    let installed = active.is_some();
+                    #[cfg(feature = "sdk-js")]
+                    if active.is_some() {
                         self.material_source = None;
                         self.material_failed = true;
                     }
@@ -1964,7 +1973,9 @@ fn run() -> eframe::Result<()> {
         #[cfg(all(windows, feature = "sdk-material"))]
         if daozai::material::report_run_failure(&result) {
             #[cfg(feature = "sdk-js")]
-            if !daozai::material::debug_requested() {
+            if !daozai::material::debug_requested()
+                && !graphics::builtin_lens_selected(&daozai::model::Settings::load())
+            {
                 use daozai::sdk_spike::LocalPlugins;
                 let mut plugins = LocalPlugins::open(daozai::model::config_dir().join("local-plugins"));
                 if let Err(error) = plugins.activate_material(None, false) {
