@@ -11996,6 +11996,67 @@ fn wide_resident_island_keeps_its_width_between_open_pages() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn mcp_setup_selects_client_and_enables_on_explicit_copy() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut h = H::new();
+
+    fn draw(h: &mut H, events: Vec<egui::Event>) -> egui::FullOutput {
+        h.t += 1.0 / 60.0;
+        h.ctx.run(egui::RawInput {
+            time: Some(h.t),
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(620.0, 440.0))),
+            ..Default::default()
+        }, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| h.app.mcp_settings(ui));
+        })
+    }
+
+    fn label(output: &egui::FullOutput, name: &str) -> Option<Rect> {
+        output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) if text.galley.text() == name => Some(text.visual_bounding_rect()),
+            _ => None,
+        })
+    }
+
+    fn click(h: &mut H, name: &str) -> egui::FullOutput {
+        let output = draw(h, vec![]);
+        let point = label(&output, name).unwrap_or_else(|| panic!("未找到 MCP 控件：{name}")).center();
+        let input = |pressed| vec![egui::Event::PointerMoved(point), egui::Event::PointerButton {
+            pos: point, button: egui::PointerButton::Primary, pressed, modifiers: Default::default(),
+        }];
+        draw(h, input(true));
+        draw(h, input(false))
+    }
+
+    fn copied(output: &egui::FullOutput) -> &str {
+        output.platform_output.commands.iter().find_map(|command| match command {
+            egui::OutputCommand::CopyText(text) => Some(text.as_str()),
+            _ => None,
+        }).expect("应复制客户端配置")
+    }
+
+    let output = draw(&mut h, vec![]);
+    assert!(label(&output, "工具权限").is_none());
+    click(&mut h, "通用 JSON");
+    assert!(!h.app.settings.mcp.enabled());
+    let output = click(&mut h, "启用并复制配置");
+    let json: serde_json::Value = serde_json::from_str(copied(&output)).unwrap();
+    assert_eq!(json["mcpServers"]["daozai"]["args"][0], "--mcp");
+    assert_eq!(h.app.settings.mcp, crate::mcp::Permissions::ALL);
+    assert!(label(&draw(&mut h, vec![]), "查询日程").is_none());
+
+    h.app.settings.mcp.calendar_read = false;
+    click(&mut h, "Codex");
+    let output = click(&mut h, "复制配置");
+    assert!(copied(&output).starts_with("[mcp_servers.daozai]"));
+    assert!(!h.app.settings.mcp.calendar_read, "复制配置不改变已有权限");
+    click(&mut h, "停用服务");
+    assert!(!h.app.settings.mcp.enabled());
+}
+
 #[test]
 fn mouse_passthrough_enabled_keeps_hover_expansion_and_automatic_avoidance() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
