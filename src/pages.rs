@@ -1109,7 +1109,7 @@ impl App {
         if let Some(item) = self.todos.items.get(index) {
             TodoRowText::new(c, &item.text, &crate::model::repeat_tag(item.repeat))
         } else {
-            let task = self.calendar.tasks().nth(index - self.todos.items.len()).unwrap();
+            let task = self.synced_tasks().nth(index - self.todos.items.len()).unwrap();
             TodoRowText::new(c, &task.title, crate::tr!("只读", "Read only"))
         }
     }
@@ -1152,9 +1152,7 @@ impl App {
 
         let (done, total) = self.todos.progress(&env.today);
         let local_count = self.todos.items.len();
-        let synced_count = if self.settings.calendar_read_tasks && self.module_on(crate::app::CALENDAR_PAGE) {
-            self.calendar.tasks().count()
-        } else { 0 };
+        let synced_count = self.synced_tasks().count();
         let done_label = done.to_string();
         let total_label = format!("/{total}");
         let width = c.text_w(&done_label, size::HERO, W::Bold) + c.text_w(&total_label, 16.0, W::Regular);
@@ -1203,7 +1201,7 @@ impl App {
             let height = layout.height();
             if top + height > bottom { break; }
             if i >= local_count {
-                let task = self.calendar.tasks().nth(i - local_count).unwrap();
+                let task = self.synced_tasks().nth(i - local_count).unwrap();
                 layout.draw_synced(c, task, 136.0, TODO_TITLE_X, top + 9.5);
                 let due = task.due.as_ref().map(|date| crate::tr!("\n截止：{date}", "\nDue: {date}";)).unwrap_or_default();
                 c.hit(127.0, top, 243.0, height, ("todo-synced", i))

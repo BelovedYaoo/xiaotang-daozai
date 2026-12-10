@@ -5662,20 +5662,22 @@ fn caldav_tasks_are_visible_and_read_only_in_the_island() {
     h.app.calendar.feeds.push(crate::app::CalendarFeed {
         config: config.clone(), events: Vec::new(), month: Default::default(), connected: true,
         last_sync: String::new(), failures: 0, error: String::new(), warning: String::new(),
-        tasks: None, tasks_error: String::new(),
     });
+    h.app.set_page_visible(crate::app::CALENDAR_PAGE, false);
+    assert!(!h.app.module_on(crate::app::CALENDAR_PAGE));
     h.app.settings.calendar_read_tasks = true;
+    assert!(h.app.task_calendar_active());
     h.app.todos.items.push(crate::model::TodoItem::new("本机任务"));
     h.app.todos.save();
     let tasks = vec![
         Task { title: "远端待办".into(), due: None, completed: false },
         Task { title: "服务端已完成".into(), due: Some("2026-12-15".into()), completed: true },
     ];
-    h.app.calendar_event(Event::TasksLoaded {
-        config: config.clone(), result: Ok(TaskBatch { tasks, warning: String::new() }),
+    h.app.task_calendar_event(Event::TasksLoaded {
+        config: config.clone(), dedicated: false, result: Ok(TaskBatch { tasks, warning: String::new() }),
     });
-    h.app.calendar_event(Event::TasksLoaded { config, result: Err("暂时无法读取".into()) });
-    assert_eq!(h.app.calendar.tasks().count(), 2, "暂时失败时继续显示上次读取的待办");
+    h.app.task_calendar_event(Event::TasksLoaded { config, dedicated: false, result: Err("暂时无法读取".into()) });
+    assert_eq!(h.app.synced_tasks().count(), 2, "关闭日程仍能读取待办，暂时失败时继续显示上次结果");
     h.app.show_page(crate::app::TODO_PAGE);
     h.hover(H::local(300.0, 60.0), 1.0);
     let visible = |h: &H, title| h.shapes.iter().any(|shape| matches!(&shape.shape,
@@ -5695,6 +5697,88 @@ fn caldav_tasks_are_visible_and_read_only_in_the_island() {
     h.frame(vec![]);
     assert!(!visible(&h, "远端待办"));
     assert!(visible(&h, "本机任务"));
+}
+
+#[test]
+#[cfg(windows)]
+fn caldav_tasks_only_account_works_with_no_calendar_account() {
+    use crate::calendar::{Config, Event, Provider, Task, TaskBatch};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.set_page_visible(crate::app::CALENDAR_PAGE, false);
+    h.app.settings.calendar_auto_sync = false;
+    let config = Config { provider: Provider::Custom, username: format!("mock-task-only-{}-{}", std::process::id(), rand_id()), href: None,
+        server: Some("https://example.invalid/dav/".into()) };
+    let batch = || Ok(TaskBatch { tasks: vec![Task { title: "待办专用事项".into(), due: None, completed: false }], warning: String::new() });
+    h.app.open_task_calendar_form();
+    h.app.test_task_calendar(config.clone(), "mock-task-password".into());
+    h.app.close_task_calendar_form();
+    h.app.open_task_calendar_form();
+    h.app.test_task_calendar(config.clone(), "mock-task-password".into());
+    h.app.task_calendar_event(Event::TasksTested { id: 1, config: config.clone(), result: batch() });
+    assert!(h.app.task_calendar_testing());
+    assert!(!h.app.settings.calendar_read_tasks);
+    h.app.task_calendar_event(Event::TasksTested { id: 2, config: config.clone(), result: batch() });
+    assert_eq!(crate::calendar::load_task_config().as_ref(), Some(&config));
+    assert!(h.app.calendar_configs().is_empty());
+    assert!(h.app.task_calendar_active());
+    assert!(h.app.settings.calendar_tasks_auto_sync);
+    assert_eq!(h.app.task_calendar_accounts().next(), Some(&config));
+    h.app.task_calendar_event(Event::TasksLoaded { config, dedicated: false, result: Ok(TaskBatch {
+        tasks: vec![], warning: String::new(),
+    }) });
+    assert_eq!(h.app.synced_tasks().next().unwrap().title, "待办专用事项");
+    h.app.disconnect_task_calendar();
+    assert!(crate::calendar::load_task_config().is_none());
+    assert!(!h.app.task_calendar_active());
+}
+
+#[test]
+fn caldav_tasks_settings_have_a_separate_connection_entry() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = H::new();
+    h.app.open_settings();
+    h.app.settings.settings_theme = crate::settings_theme::SettingsTheme::Dark;
+    let size = egui::vec2(690.0, 560.0);
+    let directory = std::env::var_os("DAOZAI_CALDAV_TASKS_PREVIEW_DIR").map(std::path::PathBuf::from);
+    let mut raster = directory.as_ref().map(|_| crate::preview_raster::Raster::new(size.x as usize, size.y as usize));
+    let mut draw = |h: &mut H, events: Vec<egui::Event>, shot: Option<&str>| {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), focused: true, events, ..Default::default() };
+        let out = h.ctx.run(raw, |ctx| h.app.settings_ui(ctx, false));
+        if let (Some(raster), Some(directory)) = (&mut raster, &directory) {
+            raster.update_textures(&out.textures_delta);
+            if let Some(name) = shot {
+                std::fs::create_dir_all(directory).unwrap();
+                raster.draw(&h.ctx.tessellate(out.shapes.clone(), out.pixels_per_point), out.pixels_per_point);
+                let mut rgba = Vec::new();
+                raster.to_rgba8(&mut rgba);
+                image::save_buffer(directory.join(name), &rgba, size.x as u32, size.y as u32, image::ColorType::Rgba8).unwrap();
+            }
+            raster.free_textures(&out.textures_delta);
+        }
+        h.shapes = out.shapes;
+    };
+    let label = |h: &H, title| h.shapes.iter().find_map(|shape| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == title => Some(text.visual_bounding_rect().center()),
+        _ => None,
+    });
+    h.app.settings_tab = crate::app::PAGE_SETTINGS_TABS[crate::app::CALENDAR_PAGE];
+    draw(&mut h, vec![], None);
+    assert!(label(&h, "CalDAV 待办").is_none());
+    h.app.set_page_visible(crate::app::CALENDAR_PAGE, false);
+    h.app.settings_tab = crate::app::PAGE_SETTINGS_TABS[crate::app::TODO_PAGE];
+    for _ in 0..3 { draw(&mut h, vec![], None); }
+    draw(&mut h, vec![], Some("caldav-task-settings.png"));
+    assert!(label(&h, "CalDAV 待办").is_some());
+    let pos = label(&h, "连接待办专用账号").unwrap();
+    let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    draw(&mut h, vec![egui::Event::PointerMoved(pos), button(true)], None);
+    draw(&mut h, vec![button(false)], None);
+    for _ in 0..3 { draw(&mut h, vec![], None); }
+    draw(&mut h, vec![], Some("caldav-task-connection.png"));
+    assert!(h.app.task_calendar.form.open);
+    assert!(label(&h, "连接待办 CalDAV").is_some());
+    assert!(label(&h, "3. 岛仔会查找账号里支持同步的待办清单").is_some());
 }
 
 #[test]

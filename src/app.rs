@@ -261,6 +261,8 @@ pub enum Cmd {
     CalendarTest(calendar::Config, String),
     /// 让外壳立即同步一次日历。
     CalendarSync,
+    TaskCalendarSync,
+    TaskCalendarTest(u64, calendar::Config, String),
     CalendarMonth(chrono::NaiveDate),
     /// 断开并删除日历配置（凭据由界面删除）。
     CalendarForget,
@@ -737,15 +739,12 @@ pub(crate) struct CalendarFeed {
     pub failures: u32,
     pub error: String,
     pub warning:String,
-    pub tasks: Option<calendar::TaskBatch>,
-    pub tasks_error: String,
 }
 
 impl CalendarFeed {
     fn new(config: calendar::Config) -> Self {
         Self { config, events: vec![], month: Default::default(), connected: false,
-            last_sync: String::new(), failures: 0, error: String::new(), warning:String::new(),
-            tasks: None, tasks_error: String::new() }
+            last_sync: String::new(), failures: 0, error: String::new(), warning:String::new() }
     }
 }
 
@@ -789,8 +788,48 @@ impl CalendarState {
         Self { config, form, feeds, local, local_error, ..Default::default() }
     }
 
-    pub(crate) fn tasks(&self) -> impl Iterator<Item = &calendar::Task> {
-        self.feeds.iter().filter_map(|feed| feed.tasks.as_ref()).flat_map(|batch| &batch.tasks)
+}
+
+#[derive(Default)]
+pub(crate) struct TaskCalendarState {
+    pub account: Option<calendar::Config>,
+    pub form: CalendarForm,
+    pub note: String,
+    pub note_error: bool,
+    test_id: u64,
+    pending_password: Option<String>,
+    feeds: Vec<TaskCalendarFeed>,
+}
+
+pub(crate) struct TaskCalendarFeed {
+    config: calendar::Config,
+    dedicated: bool,
+    pub batch: Option<calendar::TaskBatch>,
+    pub error: String,
+}
+
+impl TaskCalendarState {
+    fn load() -> Self {
+        Self { account: calendar::load_task_config(), ..Self::default() }
+    }
+
+    pub(crate) fn feed(&self, config: &calendar::Config) -> Option<&TaskCalendarFeed> {
+        let dedicated = self.account.is_some();
+        self.feeds.iter().find(|feed| feed.config == *config && feed.dedicated == dedicated)
+    }
+
+    fn accept(&mut self, config: calendar::Config, dedicated: bool, result: Result<calendar::TaskBatch, String>) {
+        // 同一平台只保留当前连接，等待其他账号的结果时仍可浏览其上次数据。
+        self.feeds.retain(|feed| feed.config.provider != config.provider || (feed.config == config && feed.dedicated == dedicated));
+        let index = self.feeds.iter().position(|feed| feed.config == config).unwrap_or_else(|| {
+            self.feeds.push(TaskCalendarFeed { config, dedicated, batch: None, error: String::new() });
+            self.feeds.len() - 1
+        });
+        let feed = &mut self.feeds[index];
+        match result {
+            Ok(batch) => { feed.batch = Some(batch); feed.error.clear(); }
+            Err(error) => feed.error = error,
+        }
     }
 }
 
@@ -1106,6 +1145,7 @@ pub struct App {
     mail_lines_cache: Vec<(std::sync::Arc<str>, std::sync::Arc<str>, u32, std::sync::Arc<Vec<crate::mail_format::Line>>)>,
     /// v0.5.6：日历（CalDAV）配置、未来 24 小时事件与设置表单。
     pub(crate) calendar: CalendarState,
+    pub(crate) task_calendar: TaskCalendarState,
     pub(crate) quota: crate::quota_ui::State,
     /// 天气页的当前数据与后台拉取状态。
     pub(crate) weather: crate::weather::State,
@@ -1316,6 +1356,7 @@ impl App {
             mail: MailState { accounts: mail::load_accounts(), ..Default::default() },
             mail_lines_cache: Vec::new(),
             calendar: CalendarState::load(),
+            task_calendar: TaskCalendarState::load(),
             quota: crate::quota_ui::State::load(),
             weather,
             weather_source,
@@ -1560,14 +1601,7 @@ impl App {
                 self.calendar.last_sync = at;
                 self.calendar.warning.clear();
             }
-            calendar::Event::TasksLoaded { config, result } => {
-                if !self.settings.calendar_read_tasks { return; }
-                let Some(feed) = self.calendar.feeds.iter_mut().find(|feed| feed.config == config) else { return; };
-                match result {
-                    Ok(tasks) => { feed.tasks = Some(tasks); feed.tasks_error.clear(); }
-                    Err(error) => feed.tasks_error = error,
-                }
-            }
+            calendar::Event::TasksLoaded { .. } | calendar::Event::TasksTested { .. } => {}
             calendar::Event::MonthLoaded { config, month, result } => {
                 if !self.calendar.feeds.is_empty() {
                     if month!=self.calendar.view.month {return;}
@@ -1624,6 +1658,101 @@ impl App {
                     self.calendar.warning.clear();
                 }
             }
+        }
+    }
+
+    pub fn task_calendar_active(&self) -> bool {
+        self.module_on(TODO_PAGE) && (self.settings.calendar_read_tasks || self.task_calendar_testing())
+    }
+
+    pub fn task_calendar_is_dedicated(&self) -> bool { self.task_calendar.account.is_some() }
+
+    pub fn task_calendar_accounts(&self) -> impl Iterator<Item = &calendar::Config> {
+        let dedicated = self.task_calendar.account.as_ref();
+        let fallback = self.calendar.config.as_ref().filter(|_| self.calendar.feeds.is_empty());
+        let shared = self.calendar.feeds.iter().map(|feed| &feed.config).chain(fallback);
+        dedicated.into_iter().chain(shared.filter(move |cfg| dedicated.is_none() && !cfg.provider.exchange()))
+    }
+
+    pub(crate) fn synced_tasks(&self) -> impl Iterator<Item = &calendar::Task> {
+        self.task_calendar_accounts()
+            .filter(|_| self.settings.calendar_read_tasks)
+            .filter_map(|config| self.task_calendar.feed(config)?.batch.as_ref())
+            .flat_map(|batch| &batch.tasks)
+    }
+
+    pub(crate) fn open_task_calendar_form(&mut self) {
+        let existing = self.task_calendar.account.as_ref();
+        self.task_calendar.form = CalendarForm {
+            provider: existing.map_or(calendar::Provider::Custom, |cfg| cfg.provider),
+            server: existing.and_then(|cfg| cfg.server.clone()).unwrap_or_default(),
+            username: existing.map(|cfg| cfg.username.clone()).unwrap_or_default(),
+            ..Default::default()
+        };
+        self.task_calendar.note.clear();
+        self.task_calendar.note_error = false;
+        self.task_calendar.form.show_add_dialog();
+    }
+
+    pub(crate) fn task_calendar_testing(&self) -> bool { self.task_calendar.pending_password.is_some() }
+
+    pub(crate) fn close_task_calendar_form(&mut self) {
+        self.task_calendar.pending_password = None;
+        self.task_calendar.form.password.clear();
+        self.task_calendar.form.dismiss_add_dialog();
+    }
+
+    pub(crate) fn test_task_calendar(&mut self, config: calendar::Config, password: String) {
+        self.task_calendar.test_id += 1;
+        self.task_calendar.pending_password = Some(password.clone());
+        self.task_calendar.note.clear();
+        self.task_calendar.note_error = false;
+        self.pending.push(Cmd::TaskCalendarTest(self.task_calendar.test_id, config, password));
+    }
+
+    pub(crate) fn disconnect_task_calendar(&mut self) {
+        let Some(config) = self.task_calendar.account.as_ref() else { return; };
+        if let Err(error) = calendar::forget_task_connection(config) {
+            self.task_calendar.note = error;
+            self.task_calendar.note_error = true;
+            return;
+        }
+        self.task_calendar = TaskCalendarState { test_id: self.task_calendar.test_id, ..Default::default() };
+        self.settings.calendar_read_tasks = false;
+    }
+
+    pub fn task_calendar_event(&mut self, event: calendar::Event) {
+        if !self.module_on(TODO_PAGE) { return; }
+        match event {
+            calendar::Event::TasksLoaded { config, dedicated, result } => {
+                if self.settings.calendar_read_tasks && self.task_calendar_is_dedicated() == dedicated
+                    && self.task_calendar_accounts().any(|account| *account == config)
+                {
+                    self.task_calendar.accept(config, dedicated, result);
+                }
+            }
+            calendar::Event::TasksTested { id, config, result } => {
+                if self.task_calendar.test_id != id { return; }
+                let Some(password) = self.task_calendar.pending_password.take() else { return; };
+                match result.and_then(|batch| calendar::save_task_connection(&config, &password).map(|()| batch)) {
+                    Ok(batch) => {
+                        self.task_calendar.account = Some(config.clone());
+                        self.task_calendar.feeds.clear();
+                        self.task_calendar.accept(config, true, Ok(batch));
+                        self.task_calendar.form.dismiss_add_dialog();
+                        self.task_calendar.form.password.clear();
+                        self.task_calendar.note.clear();
+                        self.task_calendar.note_error = false;
+                        self.settings.calendar_read_tasks = true;
+                        self.settings.save();
+                    }
+                    Err(error) => {
+                        self.task_calendar.note = error;
+                        self.task_calendar.note_error = true;
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -2044,6 +2173,10 @@ impl App {
                     self.calendar.test_password.clear();
                     self.calendar.form.dismiss_add_dialog();
                     self.pending.retain(|cmd|!matches!(cmd,Cmd::CalendarTest(..)|Cmd::CalendarSync|Cmd::CalendarMonth(_)|Cmd::CalendarForget|Cmd::CalendarImport));
+                }
+                TODO_PAGE=>{
+                    self.close_task_calendar_form();
+                    self.pending.retain(|cmd| !matches!(cmd, Cmd::TaskCalendarTest(..) | Cmd::TaskCalendarSync));
                 }
                 BLUETOOTH_PAGE=>{
                     self.wireless_focus=None;

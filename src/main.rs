@@ -115,7 +115,9 @@ struct Shell {
     /// v0.5.6：日程（CalDAV）服务与上次下发的配置。
     /// 日程模块开启时才存在。
     cal: Option<daozai::calendar::Service>,
-    cal_sig: Option<(Vec<daozai::calendar::Config>, bool, bool)>,
+    cal_sig: Option<(Vec<daozai::calendar::Config>, bool)>,
+    task_cal: Option<daozai::calendar::Service>,
+    task_cal_sig: Option<(Vec<daozai::calendar::Config>, bool, bool)>,
     /// 置物架模块开启且记录剪贴板时才监听系统剪贴板。
     clipboard_watch: Option<daozai::clipboard::Watcher>,
     quota: daozai::quota::Service,
@@ -132,6 +134,11 @@ impl Shell {
         if mail_on!=self.mail.is_some() {self.mail=mail_on.then(daozai::mail::Service::start);self.mail_sig=None;}
         let cal_on=self.app.module_on(app::CALENDAR_PAGE);
         if cal_on!=self.cal.is_some() {self.cal=cal_on.then(daozai::calendar::Service::start);self.cal_sig=None;}
+        let tasks_on = self.app.task_calendar_active();
+        if tasks_on != self.task_cal.is_some() {
+            self.task_cal = tasks_on.then(daozai::calendar::Service::start);
+            self.task_cal_sig = None;
+        }
         let clipboard_on=self.app.clipboard_active();
         if clipboard_on!=self.clipboard_watch.is_some() {
             self.clipboard_watch=if clipboard_on {let ctx=ctx.clone();daozai::clipboard::watch(self.app.clipboard.clone(),move||ctx.request_repaint())}else{None};
@@ -450,6 +457,8 @@ impl Shell {
             mail_sig: None,
             cal: None,
             cal_sig: None,
+            task_cal: None,
+            task_cal_sig: None,
             clipboard_watch: None,
             quota: daozai::quota::Service::start(), quota_sig: None, quota_at: PollClock::default(),
         }
@@ -962,14 +971,28 @@ impl eframe::App for Shell {
         let cal_demo=false;
         if let Some(service)=&self.cal {
             let auto_sync=self.app.settings.calendar_auto_sync;
-            let read_tasks=self.app.settings.calendar_read_tasks;
-            let cal_same=self.cal_sig.as_ref().is_some_and(|(known,known_sync,known_tasks)|*known_sync==auto_sync && *known_tasks==read_tasks && if cal_demo{known.is_empty()}else{self.app.calendar_configs_match(known)});
+            let cal_same=self.cal_sig.as_ref().is_some_and(|(known,known_sync)|*known_sync==auto_sync && if cal_demo{known.is_empty()}else{self.app.calendar_configs_match(known)});
             if !cal_same{
                 let cal=if cal_demo{Vec::new()}else{self.app.calendar_configs()};
-                service.configure_with_tasks(cal.clone(),auto_sync,read_tasks);
-                self.cal_sig=Some((cal,auto_sync,read_tasks));
+                service.configure(cal.clone(),auto_sync);
+                self.cal_sig=Some((cal,auto_sync));
             }
             while let Some(ev)=service.try_recv(){self.app.calendar_event(ev);}
+        }
+        if let Some(service) = &self.task_cal {
+            let auto_sync = self.app.settings.calendar_tasks_auto_sync;
+            let dedicated = self.app.task_calendar_is_dedicated();
+            let read_tasks = self.app.settings.calendar_read_tasks && !cal_demo;
+            let same = self.task_cal_sig.as_ref().is_some_and(|(known, auto, source)| {
+                *auto == auto_sync && *source == dedicated
+                    && self.app.task_calendar_accounts().filter(|_| read_tasks).eq(known)
+            });
+            if !same {
+                let configs: Vec<_> = self.app.task_calendar_accounts().filter(|_| read_tasks).cloned().collect();
+                service.configure_tasks(configs.clone(), auto_sync, dedicated);
+                self.task_cal_sig = Some((configs, auto_sync, dedicated));
+            }
+            while let Some(event) = service.try_recv() { self.app.task_calendar_event(event); }
         }
         #[cfg(feature="record")] let quota_demo=std::env::var("DAOZAI_QUOTA_DEMO").is_ok();
         #[cfg(not(feature="record"))] let quota_demo=false;
@@ -1322,6 +1345,8 @@ impl eframe::App for Shell {
                 Cmd::MailManage(request)=>match &self.mail {Some(mail)=>mail.manage(request),None=>self.app.say(module_off())},
                 Cmd::CalendarTest(cfg,password)=>match &self.cal {Some(cal)=>cal.test(cfg,password),None=>self.app.say(module_off())},
                 Cmd::CalendarSync=>match &self.cal {Some(cal)=>cal.sync_now(),None=>self.app.say(module_off())},
+                Cmd::TaskCalendarTest(id,cfg,password)=>match &self.task_cal {Some(cal)=>cal.test_tasks(id,cfg,password),None=>self.app.say(module_off())},
+                Cmd::TaskCalendarSync=>match &self.task_cal {Some(cal)=>cal.sync_now(),None=>self.app.say(module_off())},
                 Cmd::CalendarMonth(month)=>if let Some(cal)=&self.cal {cal.view_month(month);},
                 Cmd::CalendarForget=>{
                     if let Err(error)=daozai::calendar::forget_config(){self.app.say(&error);continue;}
@@ -1329,9 +1354,8 @@ impl eframe::App for Shell {
                     if let Some(cal)=&self.cal {
                         let configs=self.app.calendar_configs();
                         let auto_sync = self.app.settings.calendar_auto_sync;
-                        let read_tasks = self.app.settings.calendar_read_tasks;
-                        cal.configure_with_tasks(configs.clone(), auto_sync, read_tasks);
-                        self.cal_sig = Some((configs, auto_sync, read_tasks));
+                        cal.configure(configs.clone(), auto_sync);
+                        self.cal_sig = Some((configs, auto_sync));
                     }
                 },
                 #[cfg(windows)]
