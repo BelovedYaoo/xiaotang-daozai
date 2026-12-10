@@ -73,6 +73,36 @@ fn built_in_lens_uses_material_without_changing_renderer_preference() {
     ));
 }
 
+#[test]
+fn glass_lens_folds_its_notch_shoulders_when_expanded() {
+    use crate::{app::GlassShape, model::{IslandShape, Skin}};
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+    let mut h = H::new();
+    h.app.settings.pet = false;
+    h.app.settings.island_shape = IslandShape::Notch;
+    let canvas = Rect::from_min_size(Pos2::ZERO, Vec2::new(WIN_W, WIN_H));
+    for (skin, expanded, expected_flare) in [
+        (Skin::GlassLens, false, 5.0),
+        (Skin::GlassLens, true, 0.0),
+        (Skin::Classic, true, crate::app::FLARE),
+    ] {
+        h.app.settings.skin = skin;
+        if expanded { h.app.show_page(0); }
+        for _ in 0..45 { h.frame(Vec::new()); }
+
+        h.t += 1.0 / 60.0;
+        let env = Env { t: h.t, opaque_surface: true, ..Default::default() };
+        let _output = h.ctx.run(egui::RawInput { screen_rect: Some(canvas), time: Some(h.t), ..Default::default() }, |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::new()).show(ctx, |ui| {
+                let out = h.app.frame(ui, canvas, &env);
+                let outlines = out.glass.unwrap();
+                let GlassShape::Notch { flare, .. } = outlines[0] else { panic!("岛体应使用刘海轮廓") };
+                assert!((flare - expected_flare).abs() < 0.05, "{skin:?}，展开 {expanded}，肩部宽度 {flare}");
+            });
+        });
+    }
+}
+
 #[cfg(all(windows, feature = "sdk-material"))]
 #[test]
 fn material_waiting_for_capture_uses_base_skin_and_resumes_glass_when_ready() {
