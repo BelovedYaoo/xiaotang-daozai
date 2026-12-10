@@ -5303,7 +5303,9 @@ fn mascot_reacts_to_music_and_respects_focus(){
 fn mascot_keeps_task_celebration_until_panel_closes(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.frame(vec![]);
     h.app.todos.items.push(crate::model::TodoItem{text:"完成测试任务".into(),done_on:None,due:None,reminded:false,..Default::default()});
-    h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.app.go(4,1.0);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(250.0,47.0));
+    h.hover(Pos2::new(WIN_W/2.0,12.0),1.0);h.app.go(4,1.0);h.hover(H::local(300.0,60.0),1.0);
+    let check = h.ctx.read_response(egui::Id::new(("card", true, ("todo-check", 0usize)))).unwrap().rect;
+    h.click(check.center());
     assert!(h.app.todos.items[0].done_on.is_some());
     h.hover(H::local(300.0,60.0),4.0);assert_eq!(format!("{:?}",h.app.pet_state()),"Happy");
     h.cursor=None;for _ in 0..240 {h.frame(vec![]);}
@@ -5729,8 +5731,17 @@ fn caldav_tasks_are_visible_and_read_only_in_the_island() {
         Task { title: "服务端已完成".into(), due: Some("2026-12-15".into()), completed: true },
     ];
     h.app.task_calendar_event(Event::TasksLoaded {
-        config: config.clone(), dedicated: false, result: Ok(TaskBatch { tasks, warning: String::new() }),
+        config: config.clone(), dedicated: false, result: Ok(TaskBatch { tasks, warning: String::new(), partial: false }),
     });
+    h.app.task_calendar_event(Event::TasksLoaded {
+        config: config.clone(), dedicated: false, result: Ok(TaskBatch {
+            tasks: vec![Task { title: "远端待办".into(), due: None, completed: false }],
+            warning: "1 处读取失败".into(),
+            partial: true,
+        }),
+    });
+    assert_eq!(h.app.synced_tasks().count(), 2, "部分清单失败时仍保留上次完整结果");
+    assert_eq!(h.app.task_calendar.feed(&config).unwrap().batch.as_ref().unwrap().warning, "1 处读取失败");
     h.app.task_calendar_event(Event::TasksLoaded { config, dedicated: false, result: Err("暂时无法读取".into()) });
     assert_eq!(h.app.synced_tasks().count(), 2, "关闭日程仍能读取待办，暂时失败时继续显示上次结果");
     h.app.show_page(crate::app::TODO_PAGE);
@@ -5764,7 +5775,7 @@ fn caldav_tasks_only_account_works_with_no_calendar_account() {
     h.app.settings.calendar_auto_sync = false;
     let config = Config { provider: Provider::Custom, username: format!("mock-task-only-{}-{}", std::process::id(), rand_id()), href: None,
         server: Some("https://example.invalid/dav/".into()) };
-    let batch = || Ok(TaskBatch { tasks: vec![Task { title: "待办专用事项".into(), due: None, completed: false }], warning: String::new() });
+    let batch = || Ok(TaskBatch { tasks: vec![Task { title: "待办专用事项".into(), due: None, completed: false }], warning: String::new(), partial: false });
     h.app.open_task_calendar_form();
     h.app.test_task_calendar(config.clone(), "mock-task-password".into());
     h.app.close_task_calendar_form();
@@ -5780,7 +5791,7 @@ fn caldav_tasks_only_account_works_with_no_calendar_account() {
     assert!(h.app.settings.calendar_tasks_auto_sync);
     assert_eq!(h.app.task_calendar_accounts().next(), Some(&config));
     h.app.task_calendar_event(Event::TasksLoaded { config, dedicated: false, result: Ok(TaskBatch {
-        tasks: vec![], warning: String::new(),
+        tasks: vec![], warning: String::new(), partial: false,
     }) });
     assert_eq!(h.app.synced_tasks().next().unwrap().title, "待办专用事项");
     h.app.disconnect_task_calendar();
@@ -8151,7 +8162,8 @@ fn remove_icons_are_centered_in_their_buttons_at_each_scale(){
             assert!(ink.is_positive(),"删除按钮应有可见图案");
             assert!(ink.center().distance(button.center())<0.4,"缩放 {scale}：删除图案中心 {:?} 偏离按钮中心 {:?}",ink.center(),button.center());
         }
-        h.click(H::local(361.5,68.0));
+        let second = h.ctx.read_response(egui::Id::new(("card", true, ("todo-delete", 1usize)))).unwrap().rect;
+        h.click(second.center());
         assert_eq!(h.app.todos.items.iter().map(|t|t.text.as_str()).collect::<Vec<_>>(),["第一项","第三项"]);
         assert!(h.app.todos.items.iter().all(|t|t.done_on.is_none()),"删除入口不能同时勾选其他待办");
     }

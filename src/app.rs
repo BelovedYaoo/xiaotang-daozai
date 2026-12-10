@@ -827,7 +827,14 @@ impl TaskCalendarState {
         });
         let feed = &mut self.feeds[index];
         match result {
-            Ok(batch) => { feed.batch = Some(batch); feed.error.clear(); }
+            Ok(batch) => {
+                feed.error.clear();
+                if let Some(previous) = feed.batch.as_mut().filter(|previous| batch.partial && !previous.partial) {
+                    previous.warning = batch.warning;
+                } else {
+                    feed.batch = Some(batch);
+                }
+            }
             Err(error) => feed.error = error,
         }
     }
