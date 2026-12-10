@@ -2151,7 +2151,7 @@ fn settings_plugin_icon(
     }
 }
 
-fn calendar_account_inputs(ui: &mut egui::Ui, form: &mut crate::app::CalendarForm) -> bool {
+fn calendar_account_inputs(ui: &mut egui::Ui, form: &mut crate::app::CalendarForm, tasks_only: bool) -> bool {
     let ctx = &ui.ctx().clone();
     let mut pasted = false;
     ui.add_space(7.0);
@@ -2193,7 +2193,11 @@ fn calendar_account_inputs(ui: &mut egui::Ui, form: &mut crate::app::CalendarFor
     if ui.link(egui::RichText::new(guide).color(settings_color(ctx,Color32::from_rgb(120,185,245),Color32::from_rgb(26,100,177)))).clicked(){form.guide_open=!form.guide_open;}
     if form.guide_open{
         ui.add_space(4.0);
-        for(i,step)in form.provider.guide().iter().enumerate(){
+        let mut steps = form.provider.guide();
+        if tasks_only && form.provider == crate::calendar::Provider::Custom {
+            steps[2] = crate::tr!("岛仔会查找账号里支持同步的待办清单", "Daozai looks for task lists that can sync");
+        }
+        for(i,step)in steps.iter().enumerate(){
             ui.label(egui::RichText::new(format!("{}. {}",i+1,step)).size(12.0).color(settings_color(ctx,Color32::from_gray(200),Color32::from_gray(55))));
         }
     }
@@ -2313,7 +2317,7 @@ impl App {
                         form.password.clear();
                         form.show = false;
                     }
-                    if calendar_account_inputs(ui, &mut self.task_calendar.form) {
+                    if calendar_account_inputs(ui, &mut self.task_calendar.form, true) {
                         self.task_calendar.note = crate::tr!("已从粘贴内容中填入用户名和密码", "Filled in the username and password from the pasted text").into();
                         self.task_calendar.note_error = false;
                     }
@@ -3617,7 +3621,7 @@ impl App {
                                     });
                                 }
                             });
-                            if calendar_account_inputs(ui, &mut self.calendar.form) {
+                            if calendar_account_inputs(ui, &mut self.calendar.form, false) {
                                 self.calendar.note=crate::tr!("已从粘贴内容中填入用户名和密码", "Filled in the username and password from the pasted text").into();
                                 self.calendar.note_error=false;
                             }

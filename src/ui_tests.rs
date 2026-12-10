@@ -5699,6 +5699,7 @@ fn caldav_tasks_settings_have_a_separate_connection_entry() {
     draw(&mut h, vec![], Some("caldav-task-connection.png"));
     assert!(h.app.task_calendar.form.open);
     assert!(label(&h, "连接待办 CalDAV").is_some());
+    assert!(label(&h, "3. 岛仔会查找账号里支持同步的待办清单").is_some());
 }
 
 #[test]
