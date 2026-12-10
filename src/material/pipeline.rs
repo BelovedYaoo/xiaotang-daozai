@@ -709,6 +709,80 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "需要本机 Direct3D 12，显式检查刘海展开后的贴边反光"]
+    fn dx12_lens_softens_the_attached_edge_when_expanded() {
+        let state = dx12_state();
+        let mut pipeline = Pipeline::new(&state, super::super::GLASS_LENS_SHADER).unwrap();
+        let side = 512;
+        let capture = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(side as f32));
+        let mut bgra = Vec::new();
+        for y in 0..side {
+            for x in 0..side {
+                let sweep = ((x as f32 * 0.011 + y as f32 * 0.025).sin() * 0.5 + 0.5) * 80.0;
+                let sweep = sweep as u8;
+                bgra.extend_from_slice(&[134 + sweep, 51 + sweep, 21 + sweep / 4, 255]);
+            }
+        }
+        let blue_first = matches!(state.target_format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+        let red = if blue_first { 2 } else { 0 };
+        for dock in [Dock::Top, Dock::Left, Dock::Right, Dock::Bottom] {
+            let (min, size) = match dock {
+                Dock::Top => ([40.0, 0.0], [440.0, 350.0]),
+                Dock::Left => ([0.0, 40.0], [350.0, 440.0]),
+                Dock::Right => ([162.0, 40.0], [350.0, 440.0]),
+                Dock::Bottom => ([40.0, 162.0], [440.0, 350.0]),
+            };
+            let body = egui::Rect::from_min_size(egui::pos2(min[0], min[1]), egui::vec2(size[0], size[1]));
+            let geometry = super::super::Geometry::from_rects(body, capture, (0, 0), 1.0).unwrap();
+            let plate = CleanPlate { geometry, bgra: bgra.clone(), brightness: 0.32, revision: 1 };
+            let mut frame = Frame {
+                capture: [0.0, 0.0, side as f32, side as f32],
+                body: geometry.body,
+                shape: [32.0, 1.0, -1.0, -1.0],
+                notch: [0.0, crate::app::FLARE_H, 1.0, 0.0],
+                env: [0.0, 0.32, 1.0, 1.0],
+                ..Default::default()
+            };
+            frame.params[0][0] = 1.0;
+            for time in [0.0, 1.75, 3.5, 5.25] {
+                frame.env[0] = time;
+                let shape = pipeline.callback(capture, frame, Some(&plate), dock).unwrap();
+                let pixels = render_pixels(&state, capture, shape);
+                if dock == Dock::Top && time == 0.0 {
+                    if let Some(path) = std::env::var_os("DAOZAI_LENS_DOCKED_PREVIEW") {
+                        let mut rgba = pixels.clone();
+                        for (pixel, backdrop) in rgba.chunks_exact_mut(4).zip(plate.bgra.chunks_exact(4)) {
+                            if blue_first { pixel.swap(0, 2); }
+                            let keep = u16::from(255 - pixel[3]);
+                            for channel in 0..3 {
+                                pixel[channel] = pixel[channel].saturating_add((u16::from(backdrop[2 - channel]) * keep / 255) as u8);
+                            }
+                            pixel[3] = 255;
+                        }
+                        image::save_buffer(path, &rgba[..side*380*4], side as u32, 380, image::ColorType::Rgba8).unwrap();
+                    }
+                }
+                let mut rim = 0;
+                let mut free_edge = 0;
+                for along in 43..477 {
+                    for depth in 0..8 {
+                        let index = |depth| match dock {
+                            Dock::Top => depth * side + along,
+                            Dock::Left => along * side + depth,
+                            Dock::Right => along * side + side - 1 - depth,
+                            Dock::Bottom => (side - 1 - depth) * side + along,
+                        };
+                        rim = rim.max(pixels[4 * index(depth) + red]);
+                        free_edge = free_edge.max(pixels[4 * index(349 - depth) + red]);
+                    }
+                }
+                assert!(rim < 98, "{dock:?}，相位 {time}，贴边出现强反光：{rim}");
+                assert!(free_edge > 72, "{dock:?}，相位 {time}，自由边丢失反光：{free_edge}");
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "需要本机 Direct3D 12，显式检查常驻和极简光纹"]
     fn dx12_lens_light_moves_without_a_backdrop_in_resident_and_minimal_modes() {
         let state = dx12_state();

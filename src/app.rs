@@ -2971,7 +2971,14 @@ impl App {
         let body=notice_shape.map_or(body,|notice|body.union(notice));
         let minimal_strip = self.effective_minimal() && !self.island_lyrics_active() && self.notice.is_none() && self.notification_bell().is_none();
         let minimal_pill = minimal_strip && pc < 0.02;
-        let flare = if minimal_pill || pill { 0.0 } else { lerp(5.0, FLARE, pc) };
+        let skin = self.effective_skin();
+        let flare = if minimal_pill || pill {
+            0.0
+        } else if skin == model::Skin::GlassLens {
+            lerp(5.0, 0.0, smoothstep(0.0, 1.0, pc))
+        } else {
+            lerp(5.0, FLARE, pc)
+        };
         let k = (w / PW).clamp(0.3, 1.1);
         let thickness = if side { crate::side_dock::SIDE_BAR_W } else { BAR_H };
         let radius = if minimal_pill { BAR_H_MIN / 2.0 } else if pill { (w.min(h) * 0.5).min(lerp(thickness * 0.5, 26.0, pc)) } else { lerp(12.5, RAD * k.min(1.0), pc) };
@@ -3011,7 +3018,6 @@ impl App {
             if !self.open || self.page!=0 || self.media.title.is_empty(){self.fluid.set_seek(None,0.0);}
             self.fluid.advance(env.t,dt);
         }
-        let skin = self.effective_skin();
         let animated_surface = !self.glassy() && skin.has_animated_surface()
             && !minimal_pill && body.width() >= 12.0 && body.height() >= 12.0;
         let surface_motion = animated_surface && !env.screen_locked && !env.fullscreen_hidden

@@ -107,9 +107,19 @@ fn material(i : MaterialIn) -> vec4<f32> {
     let ppp = max(frame.env.z, 0.01);
     let size = max(frame.body.zw, vec2<f32>(1.0));
     let short_side = min(size.x, size.y) / ppp;
-    let uv = (p - frame.body.xy) / size;
+    let local = p - frame.body.xy;
+    let uv = local / size;
     let phase = frame.env.x * (6.2831853 / 7.0) * param(0u);
     let open = smoothstep(0.0, 1.0, frame.shape.y);
+
+    // 展开时，紧贴屏幕的这一边是接缝，反光和背景折射向接缝逐渐消退。
+    var bevel_strength = 1.0;
+    if (frame.notch.z > 0.5 && open > 0.0) {
+        let distances = vec4<f32>(local.y, local.x, size.x - local.x, size.y - local.y);
+        let seam_distance = distances[frame.count.y];
+        let fade_width = min(34.0, short_side * 0.22) * ppp;
+        bevel_strength = mix(1.0, smoothstep(0.0, fade_width, seam_distance), open);
+    }
 
     let step_x = vec2<f32>(1.0, 0.0);
     let step_y = vec2<f32>(0.0, 1.0);
@@ -128,7 +138,8 @@ fn material(i : MaterialIn) -> vec4<f32> {
     let stripe_light = mix(LENS_PEARL, LENS_ICE, axis) * trail;
     var light = stripe_light;
     if (strip < 1.0) {
-        let reflection = studio_reflections(uv, size, phase, open, distance, normal) * mix(1.0, 0.88, open);
+        let reflection = studio_reflections(uv, size, phase, open, distance, normal)
+            * (mix(1.0, 0.88, open) * bevel_strength);
         light = mix(reflection / (vec3<f32>(1.0) - LENS_BASE), stripe_light, strip);
     }
     light = clamp(light, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -144,7 +155,7 @@ fn material(i : MaterialIn) -> vec4<f32> {
     let bend = band * 0.46 * ppp;
     let centered = uv - vec2<f32>(0.5);
     let magnify = 0.14 - 0.06 * min(dot(centered, centered) * 2.0, 1.0);
-    let refracted = p - centered * size * magnify - normal * bevel * bend;
+    let refracted = p - centered * size * magnify - normal * (bevel * bend * bevel_strength);
     let desktop = sample_backdrop(refracted);
     let brightness = dot(desktop, vec3<f32>(0.2126, 0.7152, 0.0722));
     let transmission = 0.60 - 0.24 * smoothstep(0.28, 1.0, brightness);
