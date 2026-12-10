@@ -1,5 +1,5 @@
 use crate::model::{Dock, Skin};
-use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Vec2};
 
 pub(crate) const BASE: Color32 = Color32::from_rgb(16, 17, 22);
 const PERIOD: f64 = 3.6;
@@ -16,30 +16,17 @@ pub(crate) fn draw(
     feather: f32,
 ) {
     let radius = radius.min(rect.width().min(rect.height()) * 0.5);
-    let rim = match skin {
-        Skin::StarRain => {
-            draw_rain(painter, rect, radius, time, brightness);
-            Color32::from_white_alpha((23.0 + 12.0 * brightness) as u8)
-        }
-        Skin::GlassLens => {
-            let phase = (time.rem_euclid(7.0) / 7.0) as f32 * std::f32::consts::TAU;
-            let (sin, cos) = phase.sin_cos();
-            shade_body(painter, rect, radius, notch, feather, &|x, y| {
-                lens_light(x, y, sin, cos, brightness)
-            });
-            Color32::from_rgba_unmultiplied(244, 236, 230, (52.0 + 24.0 * brightness) as u8)
-        }
+    match skin {
+        Skin::StarRain => draw_rain(painter, rect, radius, time, brightness),
         Skin::DeepSea => {
             let phase = (time.rem_euclid(10.0) / 10.0) as f32 * std::f32::consts::TAU;
             shade_body(painter, rect, radius, notch, feather, &|x, y| {
                 sea_haze(x, y, phase, brightness)
             });
             draw_bubbles(painter, rect, radius, phase, brightness);
-            Color32::from_rgba_unmultiplied(190, 168, 255, (27.0 + 17.0 * brightness) as u8)
         }
-        _ => return,
-    };
-    draw_rim(painter, rect, radius, notch, Stroke::new(1.0, rim));
+        _ => {}
+    }
 }
 
 fn draw_rain(painter: &egui::Painter, rect: Rect, radius: f32, time: f64, brightness: f32) {
@@ -77,30 +64,6 @@ fn halo_coverage(rect: Rect, radius: f32, center: Pos2, halo: f32) -> f32 {
     ((-distance - halo) * 0.7).clamp(0.0, 1.0)
 }
 
-fn draw_rim(
-    painter: &egui::Painter,
-    rect: Rect,
-    radius: f32,
-    notch: Option<(Dock, f32, f32)>,
-    rim: Stroke,
-) {
-    if let Some((dock, flare, flare_h)) = notch {
-        let mut inset = rect.shrink(0.5);
-        match dock {
-            Dock::Top => inset.min.y = rect.min.y,
-            Dock::Bottom => inset.max.y = rect.max.y,
-            Dock::Left => inset.min.x = rect.min.x,
-            Dock::Right => inset.max.x = rect.max.x,
-        }
-        painter.add(egui::Shape::line(
-            crate::shape::outline_docked(inset, dock, flare, flare_h, (radius - 0.5).max(0.0)),
-            rim,
-        ));
-    } else {
-        painter.rect_stroke(rect, radius, rim, StrokeKind::Inside);
-    }
-}
-
 fn shade_body(
     painter: &egui::Painter,
     rect: Rect,
@@ -132,29 +95,6 @@ fn shade_body(
         }
     }
     painter.add(egui::Shape::mesh(mesh));
-}
-
-fn lens_light(x: f32, y: f32, sin: f32, cos: f32, brightness: f32) -> Color32 {
-    // 两条棚灯反光随曲面弯折。主界面的文字和控件由岛仔叠在其上。
-    let bend = (x - 0.5) * (y - 0.5) * 0.32;
-    let left = x - (0.23 + 0.07 * sin);
-    let right = x - (0.77 + 0.07 * cos);
-    let crest = y - (0.19 + 0.12 * (6.0 * x + sin).cos() + bend + 0.018 * cos);
-    let foot = y - (0.84 + 0.10 * (6.0 * x + cos).sin() + bend + 0.018 * sin);
-    let softbox = |offset: f32, band: f32| {
-        (-17.0 * offset.powi(2)).exp()
-            * (0.35 * (-22.0 * band.powi(2)).exp() + 0.65 * (-22.0 * band.abs()).exp())
-    };
-    let warm = 0.026 + 0.43 * softbox(left, crest) + (1.0 - y * 13.0).clamp(0.0, 1.0) * 0.11;
-    let cool = 0.43 * softbox(right, foot) + (1.0 - (1.0 - y) * 14.0).clamp(0.0, 1.0) * 0.13;
-    let channel = |base: u8, pearl: f32, ice: f32| {
-        (f32::from(base) + brightness * (warm * pearl + cool * ice)).clamp(0.0, 255.0) as u8
-    };
-    Color32::from_rgb(
-        channel(16, 228.0, 137.0),
-        channel(17, 219.0, 174.0),
-        channel(22, 208.0, 220.0),
-    )
 }
 
 fn sea_haze(x: f32, y: f32, phase: f32, brightness: f32) -> Color32 {
@@ -271,13 +211,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lens_and_sea_lights_keep_their_colors_as_they_move() {
-        let start = lens_light(0.23, 0.23, 0.0, 1.0, 1.0);
-        let later = lens_light(0.23, 0.23, 1.0, 0.0, 1.0);
-        assert_ne!(start, later);
-        assert!(start.r() > start.b());
-        let cool = lens_light(0.84, 0.77, 0.0, 1.0, 1.0);
-        assert!(cool.b() > cool.r());
+    fn sea_light_keeps_its_color_as_it_moves() {
         let sea = sea_haze(0.6, 0.88, 0.0, 1.0);
         assert!(sea.b() > sea.r() && sea.b() > sea.g());
         assert_ne!(sea, sea_haze(0.6, 0.88, 3.0, 1.0));

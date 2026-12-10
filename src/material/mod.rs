@@ -18,6 +18,26 @@ use controls::{Controls, Registration};
 use pipeline::{Frame, Pipeline};
 
 pub const FALLBACK_ARG: &str = "--material-fallback";
+#[cfg(feature = "sdk-js")]
+pub const GLASS_LENS_ID: &str = "@daozai/glass-lens";
+#[cfg(any(feature = "sdk-js", test))]
+const GLASS_LENS_SHADER: &str = include_str!("glass_lens.wgsl");
+
+#[cfg(feature = "sdk-js")]
+pub(crate) fn glass_lens_spec(motion: bool) -> crate::sdk_spike::local::MaterialSpec<'static> {
+    let mut params = [0.0; 32];
+    params[0] = f32::from(u8::from(motion));
+    crate::sdk_spike::local::MaterialSpec {
+        id: GLASS_LENS_ID,
+        source: GLASS_LENS_SHADER,
+        controls: false,
+        stiffness: 1.0,
+        damping: 0.5,
+        shadow: Some(0.6),
+        glass_foreground: false,
+        params,
+    }
+}
 
 pub fn falling_back() -> bool {
     std::env::args_os().any(|arg| arg == FALLBACK_ARG)
