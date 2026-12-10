@@ -1043,7 +1043,7 @@ pub struct App {
     pub(crate) pending: Vec<Cmd>,
     pub(crate) todo_first: usize,
     pub(crate) todo_scroll_max: usize,
-    pub(crate) todo_choosing: bool,
+    pub(crate) todo_input_rect: Option<Rect>,
     pub(crate) pet: crate::pet::Pet,
     pub(crate) last_drink: Option<(u32, usize)>,
     // 其它
@@ -1272,7 +1272,7 @@ impl App {
             plugin_notice_ui: Default::default(),
             #[cfg(windows)]
             plugin_notice_host: Default::default(),
-            todo_first: 0, todo_scroll_max: 0, todo_choosing: false, pet: Default::default(), last_drink: None,
+            todo_first: 0, todo_scroll_max: 0, todo_input_rect: None, pet: Default::default(), last_drink: None,
             toast: None, toast_below: false,
             last_input: 0.0, system_idle: None,
             last_cursor: None,
@@ -2213,7 +2213,7 @@ impl App {
     pub fn is_editing(&self) -> bool {
         #[cfg(feature="sdk-js")]
         if self.plugin_form_focused { return true; }
-        self.adding || self.editing.is_some() || self.todo_choosing || self.task_dialog.is_some() || self.calendar.draft.is_some() || self.settings_editing
+        self.adding || self.editing.is_some() || self.task_dialog.is_some() || self.calendar.draft.is_some() || self.settings_editing
     }
 
     pub fn foreground_changed(&mut self,ctx:&egui::Context) {
@@ -2296,7 +2296,6 @@ impl App {
         self.settings_editing=false;
         self.adding = false;
         self.editing = None;
-        self.todo_choosing = false;
         self.task_dialog=None;
         self.calendar.draft=None;
         self.buf.clear();
@@ -2827,10 +2826,10 @@ impl App {
         let island_prompt_pending = self.plugins.island_prompt_pending();
         #[cfg(not(feature="sdk-js"))]
         let island_prompt_pending = false;
-        if !island_prompt_pending && !plugin_notice_detail && (!self.is_editing() || self.todo_choosing) && page_hover && self.open && self.reveal > 0.95 {
+        if !island_prompt_pending && !plugin_notice_detail && !self.is_editing() && page_hover && self.open && self.reveal > 0.95 {
             let (scroll, left, right, esc) = ctx.input(|i| (i.raw_scroll_delta.y, i.key_pressed(egui::Key::ArrowLeft), i.key_pressed(egui::Key::ArrowRight), i.key_pressed(egui::Key::Escape)));
             if esc { self.hover_lock = true; }
-            if (left || right) && !self.todo_choosing {
+            if left || right {
                 self.wheel_delta=0.0;
                 self.navigate_page(right);
             } else if scroll!=0.0 {
@@ -2869,7 +2868,7 @@ impl App {
                         let clipboard_body=clipboard_tab && Rect::from_min_max(Pos2::new(42.0,31.0),Pos2::new(377.0,124.0)).contains(cursor);
                         let list=match self.page {
                             CALENDAR_PAGE=>self.calendar_scroll(cursor,env),
-                            4 if Rect::from_min_max(Pos2::new(196.0,31.0),Pos2::new(377.0,124.0)).contains(cursor)
+                            TODO_PAGE if crate::pages::TODO_LIST_RECT.contains(cursor)
                                 =>Some((&mut self.todo_first,self.todo_scroll_max)),
                             3 if clipboard_body
                                 =>Some((&mut self.clip_first,self.clipboard.lock().items.len().saturating_sub(crate::pages::CLIP_ROWS))),
@@ -2885,7 +2884,7 @@ impl App {
                             let changed=target!=*first;*first=target;changed
                         });
                         // 内容溢出时滚动列表并停在边界；未溢出时滚轮翻页。
-                        if !scrolled && !content_scrolls && !self.todo_choosing && self.t-self.wheel_page_at>=0.08 {
+                        if !scrolled && !content_scrolls && self.t-self.wheel_page_at>=0.08 {
                             self.navigate_page(next);
                             self.wheel_page_at=self.t;
                         }
@@ -3133,6 +3132,7 @@ impl App {
             self.pet.draw(&base.scaled(cx-origin.x,15.0,fit).shifted(0.0,y).faded(pet_alpha),cx-origin.x+self.resident.position(bar::PET),self.t,palette);
         }
         let previous_scroll=self.content_scroll.take();
+        self.todo_input_rect = None;
         #[cfg(feature="sdk-js")]
         if !was_open && self.open && self.pinned_return_page.is_some() {
             self.hover_open_area = Some(hit.translate(-win.center().to_vec2()));
@@ -3163,8 +3163,10 @@ impl App {
             } else {origin};
             self.toast_layer(&Card::new(ui,toast_origin,win),if bottom {-36.0}else{h+8.0})
         }else{None};
-        if !plugin_notice_detail && (self.adding||self.editing.is_some()) && reveal > 0.9 && self.page == 4 && self.page_e() > 0.25 {
-            self.input_field(ui, origin, &mut cmds);
+        if reveal > 0.9 && self.page == TODO_PAGE && self.page_e() > 0.25 {
+            if let Some(rect) = self.todo_input_rect {
+                self.input_field(ui, rect, &mut cmds);
+            }
         }
 
         if !plugin_notice_detail && self.task_dialog.is_some() && reveal>0.9 {self.task_editor_inputs(ui,origin,&mut cmds);}
@@ -5295,9 +5297,8 @@ impl App {
         }
     }
 
-    /// 待办输入框：真正的 egui 文本框，放在待办卡片顶部那一行。
-    fn input_field(&mut self, ui: &mut egui::Ui, origin: Pos2, cmds: &mut Vec<Cmd>) {
-        let rect = Rect::from_min_size(origin + Vec2::new(222.0, 37.0), Vec2::new(142.0, 18.0));
+    /// 新建时在顶部输入，修改时使用该事项所在的行。
+    fn input_field(&mut self, ui: &mut egui::Ui, rect: Rect, cmds: &mut Vec<Cmd>) {
         let mut buf = std::mem::take(&mut self.buf);
         let te = egui::TextEdit::singleline(&mut buf)
             .id(egui::Id::new("todo-input"))
@@ -5305,7 +5306,7 @@ impl App {
             .margin(egui::Margin::ZERO)
             .text_color(theme::WHITE)
             .font(theme::font(size::BODY, W::Regular))
-            .hint_text(egui::RichText::new(crate::tr!("要做点什么？回车保存", "Add a task and press Enter")).color(theme::DIM).font(theme::font(size::BODY, W::Regular)))
+            .hint_text(egui::RichText::new(crate::tr!("回车保存", "Press Enter to save")).color(theme::DIM).font(theme::font(size::BODY, W::Regular)))
             .desired_width(rect.width());
         let resp = ui.put(rect, te);
         let first_focus=!self.todo_input_focused;
@@ -5321,24 +5322,26 @@ impl App {
             resp.request_focus();
             cmds.push(Cmd::Focus);
         }
-        let submit = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if submit {
-            let text = self.buf.trim().to_string();
-            let mut added=false;
-            if let Some(i) = self.editing {
-                if !text.is_empty() && i < self.todos.items.len() {
-                    self.todos.items[i].text = text;
-                    self.todos.save();
-                }
-            } else if !text.is_empty() {
-                self.todo_first = 0;
-                self.todos.items.insert(0, model::TodoItem::new(text));
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.save_todo_input();
+            if self.adding { resp.request_focus(); }
+        }
+    }
+
+    pub(crate) fn save_todo_input(&mut self) {
+        let text = self.buf.trim();
+        if let Some(index) = self.editing {
+            if let Some(item) = self.todos.items.get_mut(index).filter(|_| !text.is_empty()) {
+                item.text = text.to_owned();
                 self.todos.save();
-                self.todo_pop.vel += 6.0;
-                added=true;
             }
             self.cancel_edit();
-            if added {self.open_task_reminder(0);}
+        } else if self.adding && !text.is_empty() {
+            self.todos.items.insert(0, model::TodoItem::new(text));
+            self.todos.save();
+            self.todo_first = 0;
+            self.todo_pop.vel += 6.0;
+            self.buf.clear();
         }
     }
 }
