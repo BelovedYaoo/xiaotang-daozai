@@ -364,18 +364,31 @@ impl App {
     }
     #[cfg(windows)]
     pub(crate) fn mcp_settings(&mut self, ui: &mut egui::Ui) {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Client {
+            WorkBuddy,
+            Qoder,
+            Codex,
+            Generic,
+        }
+
         settings_label(ui, crate::tr!("MCP 接入", "MCP setup"));
         settings_card(ui, |ui| {
             let id = ui.make_persistent_id("mcp-client");
-            let mut codex = ui.data(|data| data.get_temp::<bool>(id)).unwrap_or(true);
+            let mut client = ui.data(|data| data.get_temp::<Client>(id)).unwrap_or(Client::Codex);
             settings_control_row_right(ui, crate::tr!("客户端", "Client"), |ui| {
-                let clients = [(true, "Codex"), (false, crate::tr!("通用 JSON", "Generic JSON"))];
-                if settings_segmented(ui, &mut codex, &clients, 92.0) {
-                    ui.data_mut(|data| data.insert_temp(id, codex));
+                let clients = [
+                    (Client::WorkBuddy, "WorkBuddy"),
+                    (Client::Qoder, "Qoder"),
+                    (Client::Codex, "Codex"),
+                    (Client::Generic, crate::tr!("通用 JSON", "Generic JSON")),
+                ];
+                if settings_segmented(ui, &mut client, &clients, 73.0) {
+                    ui.data_mut(|data| data.insert_temp(id, client));
                 }
             });
             ui.add_space(4.0);
-            let config = crate::mcp::client_config(codex);
+            let config = crate::mcp::client_config(client == Client::Codex);
             let mut preview = config.trim_end();
             let rows = preview.lines().count();
             ui.add(egui::TextEdit::multiline(&mut preview)
@@ -406,17 +419,24 @@ impl App {
                     self.settings.mcp = Default::default();
                 }
             });
-            if codex {
-                settings_hint(ui, crate::tr!(
+            settings_hint(ui, match client {
+                Client::WorkBuddy => crate::tr!(
+                    "在 WorkBuddy 的「插件 → MCP 服务器 → 配置 MCP」中添加 daozai，使用时保持岛仔运行。",
+                    "Add daozai under WorkBuddy’s Plugins → MCP Servers → Configure MCP. Keep Daozai running."
+                ),
+                Client::Qoder => crate::tr!(
+                    "在 Qoder IDE 的「设置 → MCP → 我的服务」中添加 daozai，使用时保持岛仔运行。",
+                    "Add daozai under Qoder IDE’s Settings → MCP → My Servers. Keep Daozai running."
+                ),
+                Client::Codex => crate::tr!(
                     "把配置加到 Codex 的 config.toml，使用时保持岛仔运行。",
                     "Add this to Codex’s config.toml. Keep Daozai running while you use it."
-                ));
-            } else {
-                settings_hint(ui, crate::tr!(
+                ),
+                Client::Generic => crate::tr!(
                     "把配置加到本机客户端的 MCP 设置，使用时保持岛仔运行。",
                     "Add this to your local client’s MCP settings. Keep Daozai running while you use it."
-                ));
-            }
+                ),
+            });
             if self.settings.mcp.enabled() {
                 ui.separator();
                 egui::CollapsingHeader::new(crate::tr!("工具权限", "Tool permissions")).show(ui, |ui| {

@@ -12040,12 +12040,17 @@ fn mcp_setup_selects_client_and_enables_on_explicit_copy() {
 
     let output = draw(&mut h, vec![]);
     assert!(label(&output, "工具权限").is_none());
-    click(&mut h, "通用 JSON");
+    click(&mut h, "WorkBuddy");
     assert!(!h.app.settings.mcp.enabled());
     let output = click(&mut h, "启用并复制配置");
     let json: serde_json::Value = serde_json::from_str(copied(&output)).unwrap();
     assert_eq!(json["mcpServers"]["daozai"]["args"][0], "--mcp");
     assert_eq!(h.app.settings.mcp, crate::mcp::Permissions::ALL);
+    for client in ["Qoder", "通用 JSON"] {
+        click(&mut h, client);
+        let output = click(&mut h, "复制配置");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(copied(&output)).unwrap(), json);
+    }
     assert!(label(&draw(&mut h, vec![]), "查询日程").is_none());
 
     h.app.settings.mcp.calendar_read = false;
