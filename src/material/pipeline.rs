@@ -643,8 +643,8 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "需要本机 Direct3D 12，显式检查展开态光纹"]
-    fn dx12_lens_expanded_reflections_are_continuous() {
+    #[ignore = "需要本机 Direct3D 12，显式检查展开态光纹是否贴合岛体"]
+    fn dx12_lens_expanded_reflections_follow_the_island() {
         let state = dx12_state();
         let mut pipeline = Pipeline::new(&state, super::super::GLASS_LENS_SHADER).unwrap();
         let (width, height) = (512, 288);
@@ -671,12 +671,16 @@ mod tests {
             frame.env[0] = time;
             let shape = pipeline.callback(capture, frame, Some(&plate), Dock::Top).unwrap();
             let pixels = render_pixels(&state, capture, shape);
-            for x in 98..=410 {
-                let upper = (32..80).map(|y| pixels[4 * (y * width + x) + red]).max().unwrap();
-                let lower = (193..254).map(|y| pixels[4 * (y * width + x) + blue]).max().unwrap();
-                assert!(upper >= 42 && lower >= 42, "光纹中断，时刻 {time}s，列 {x}，亮度 {upper}/{lower}");
-            }
             if time == 0.0 {
+                let scan = |x, y| i16::from(pixels[4 * (y * width + x) + 1]);
+                let recessed_columns = (260..390)
+                    .filter(|&x| {
+                        let rim = (29..35).map(|y| scan(x, y)).max().unwrap();
+                        let inside = (37..45).map(|y| scan(x, y)).max().unwrap();
+                        inside - rim > 14
+                    })
+                    .count();
+                assert!(recessed_columns < 40, "距离真实上沿约一圈像素的位置还有整段内框：{recessed_columns} 列");
                 let peak = |x: std::ops::Range<usize>, y: std::ops::Range<usize>, channel| {
                     y.flat_map(|row| x.clone().map(move |col| 4 * (row * width + col) + channel))
                         .map(|index| pixels[index])

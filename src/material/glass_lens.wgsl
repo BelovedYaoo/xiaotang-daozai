@@ -4,8 +4,7 @@ const LENS_PEARL: vec3<f32> = vec3<f32>(244.0, 236.0, 230.0) / 255.0;
 const LENS_ICE: vec3<f32> = vec3<f32>(172.0, 202.0, 245.0) / 255.0;
 const LENS_HEIGHT: f32 = 600.0;
 
-fn studio_surface(p: vec2<f32>, extent: vec2<f32>) -> vec3<f32> {
-    let corner = 175.0;
+fn studio_surface(p: vec2<f32>, extent: vec2<f32>, corner: f32) -> vec3<f32> {
     let q = abs(p) - extent * 0.5 + vec2<f32>(corner);
     let outside = max(q, vec2<f32>(0.0));
     let outside_length = length(outside);
@@ -55,15 +54,21 @@ fn studio_highlight(distance: f32, aa: f32, angle: f32, height: f32, cutoff: f32
     return h / (1.0 + (1.0 / amount - 2.0) * (1.0 - h));
 }
 
-fn studio_reflections(uv: vec2<f32>, size: vec2<f32>, phase: f32) -> vec3<f32> {
+fn studio_reflections(uv: vec2<f32>, size: vec2<f32>, phase: f32, open: f32, distance: f32, body_normal: vec2<f32>) -> vec3<f32> {
     let horizontal = size.x >= size.y;
     let oriented_size = select(size.yx, size, horizontal);
-    let aspect = clamp(oriented_size.x / oriented_size.y, 2.35, 5.0);
-    let extent = vec2<f32>(LENS_HEIGHT * aspect, LENS_HEIGHT);
+    let aspect = oriented_size.x / oriented_size.y;
+    let extent = vec2<f32>(LENS_HEIGHT * mix(clamp(aspect, 2.35, 5.0), aspect, open), LENS_HEIGHT);
+    let scale = LENS_HEIGHT / oriented_size.y;
+    let corner = mix(175.0, clamp(frame.shape.x * scale, 0.0, LENS_HEIGHT * 0.5), open);
     let p = (select(uv.yx, uv, horizontal) - vec2<f32>(0.5)) * extent;
-    let surface = studio_surface(p, extent);
-    let d = surface.x;
-    let normal = surface.yz;
+    let surface = studio_surface(p, extent, corner);
+    // 靠近岛边时用宿主的距离和法线，把光纹贴到刘海肩部与圆角上。
+    let body_depth = distance * scale;
+    let edge = open * (1.0 - smoothstep(12.0, clamp(corner * 0.8, 32.0, 96.0), -body_depth));
+    let d = mix(surface.x, body_depth, edge);
+    let direction = mix(surface.yz, select(body_normal.yx, body_normal, horizontal), edge);
+    let normal = direction / max(length(direction), 0.0001);
     let angle = phase - 1.5707963;
     let wave = sin(angle);
     let drift = cos(angle);
@@ -93,19 +98,6 @@ fn studio_reflections(uv: vec2<f32>, size: vec2<f32>, phase: f32) -> vec3<f32> {
     return shaped * (1.0 - smoothstep(0.0, 24.0, d));
 }
 
-fn expanded_light(uv: vec2<f32>, size: vec2<f32>, ppp: f32, phase: f32) -> vec3<f32> {
-    // 展开通栏上的淡反光绕开控件，折叠灯带仍在玻璃内部形成主要亮纹。
-    let gap = min(11.0 * ppp / size.y, 0.21);
-    let u = uv.x;
-    let upper = gap * (0.60 + 0.58 * smoothstep(0.12, 0.85, u) + 0.15 * sin(u * 5.4 + phase));
-    let lower = 1.0 - gap * (1.34 - 0.56 * smoothstep(0.16, 0.87, u) + 0.14 * sin(u * 6.2 - phase));
-    let width = max(1.65 * ppp / size.y, 0.004);
-    let a = (uv.y - upper) / width;
-    let b = (uv.y - lower) / width;
-    let taper = smoothstep(0.025, 0.14, u) * (1.0 - smoothstep(0.87, 0.98, u));
-    return taper * 0.15 * (LENS_PEARL * exp(-a * a) + LENS_ICE * exp(-b * b));
-}
-
 fn material(i : MaterialIn) -> vec4<f32> {
     let p = i.px;
     let distance = body_sdf_exact(p);
@@ -119,6 +111,14 @@ fn material(i : MaterialIn) -> vec4<f32> {
     let phase = frame.env.x * (6.2831853 / 7.0) * param(0u);
     let open = smoothstep(0.0, 1.0, frame.shape.y);
 
+    let step_x = vec2<f32>(1.0, 0.0);
+    let step_y = vec2<f32>(0.0, 1.0);
+    let gradient = vec2<f32>(
+        body_sdf_exact(p + step_x) - body_sdf_exact(p - step_x),
+        body_sdf_exact(p + step_y) - body_sdf_exact(p - step_y)
+    );
+    let normal = gradient / max(length(gradient), 0.001);
+
     // 极简横竖条使用同一条沿长边滑动的反光。
     let axis = select(uv.y, uv.x, size.x >= size.y);
     let strip = 1.0 - smoothstep(5.0, 9.0, short_side);
@@ -128,8 +128,7 @@ fn material(i : MaterialIn) -> vec4<f32> {
     let stripe_light = mix(LENS_PEARL, LENS_ICE, axis) * trail;
     var light = stripe_light;
     if (strip < 1.0) {
-        let folds = studio_reflections(uv, size, phase) * mix(1.0, 0.88, open);
-        let reflection = folds + expanded_light(uv, size, ppp, phase) * open;
+        let reflection = studio_reflections(uv, size, phase, open, distance, normal) * mix(1.0, 0.88, open);
         light = mix(reflection / (vec3<f32>(1.0) - LENS_BASE), stripe_light, strip);
     }
     light = clamp(light, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -139,14 +138,7 @@ fn material(i : MaterialIn) -> vec4<f32> {
         return vec4<f32>(light * alpha, max(light.r, max(light.g, light.b)) * alpha);
     }
 
-    // 棚灯形成玻璃自己的反光，窗口与壁纸仍按岛体真实轮廓折射。
-    let step_x = vec2<f32>(1.0, 0.0);
-    let step_y = vec2<f32>(0.0, 1.0);
-    let gradient = vec2<f32>(
-        body_sdf_exact(p + step_x) - body_sdf_exact(p - step_x),
-        body_sdf_exact(p + step_y) - body_sdf_exact(p - step_y)
-    );
-    let normal = gradient / max(length(gradient), 0.001);
+    // 窗口与壁纸沿岛体真实法线折射。
     let band = clamp(short_side * 0.40, 5.0, 34.0);
     let bevel = pow(clamp(1.0 + distance / (band * ppp), 0.0, 1.0), 1.65);
     let bend = band * 0.46 * ppp;
