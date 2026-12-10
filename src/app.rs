@@ -3220,7 +3220,7 @@ impl App {
             && !minimal_pill && body.width() >= 12.0 && body.height() >= 12.0;
         let surface_motion = animated_surface && !env.screen_locked && !env.fullscreen_hidden
             && bar::animations_enabled();
-        if !self.glassy() { self.paint_body(&painter, body, flare, flare_h, radius, feather); }
+        let _body_slot = (!self.glassy()).then(|| self.paint_body(&painter, body, flare, flare_h, radius, feather));
         if animated_surface {
             let brightness = lerp(if inside { 1.0 } else { 0.78 }, 0.64, pc);
             crate::animated_skin::draw(&painter, body, radius, (!pill).then_some((dock, flare, flare_h)),
@@ -3236,7 +3236,8 @@ impl App {
                     egui::Stroke::new(1.0, Color32::from_white_alpha(80)), egui::StrokeKind::Inside,
                 ))
             } else { egui::Shape::Noop };
-            crate::material::Layer::reserve(&painter, ui.max_rect(), body, radius, pc, notch, dock, self.music_artwork.as_ref(), fallback)
+            let base_slot = if skin == model::Skin::GlassLens { _body_slot } else { None };
+            crate::material::Layer::reserve(&painter, ui.max_rect(), body, radius, pc, notch, dock, self.music_artwork.as_ref(), fallback, base_slot)
         });
         if lifted > 0.01 {self.paint_lift_halo(&painter, body, flare, flare_h, radius, lifted.min(1.0));}
         let arrival=1.0-smoothstep(0.0,0.12,(self.t-self.crossed_at) as f32);
@@ -3992,7 +3993,7 @@ impl App {
     }
 
     /// 绘制岛体（或通知胶囊）的本体：经典皮肤为纯黑；毛玻璃为着色底 + 顶部柔光 + 边缘高光。
-    fn paint_body(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,feather:f32){
+    fn paint_body(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,feather:f32) -> egui::layers::ShapeIdx {
         let skin=self.effective_skin();
         if skin==model::Skin::Fluid {
             let pill=self.settings.island_shape==model::IslandShape::Pill;
@@ -4012,21 +4013,20 @@ impl App {
             if self.dock()!=model::Dock::Top && !pill {
                 for vertex in &mut mesh.vertices {vertex.pos=map.apply(vertex.pos);}
             }
-            painter.add(egui::Shape::mesh(mesh));
-            return;
+            return painter.add(egui::Shape::mesh(mesh));
         }
         if self.settings.island_shape==model::IslandShape::Pill {
             let radius=radius.min(rect.height().min(rect.width())*0.5);
-            painter.rect_filled(rect,radius,self.glass_fill());
+            let fill = painter.rect_filled(rect,radius,self.glass_fill());
             if skin.is_glass() && rect.height()>=10.0 {
                 painter.rect_stroke(rect,radius,egui::Stroke::new(1.0_f32,self.glass_rim()),egui::StrokeKind::Inside);
             }
-            return;
+            return fill;
         }
         let dock=self.dock();
         if dock!=model::Dock::Top {
-            shape::fill_docked(painter,rect,dock,flare,flare_h,radius,self.glass_fill(),feather);
-            if !skin.is_glass() {return;}
+            let fill = shape::fill_docked(painter,rect,dock,flare,flare_h,radius,self.glass_fill(),feather);
+            if !skin.is_glass() {return fill;}
             if skin==model::Skin::GlassLight {
                 let sheen=Color32::from_white_alpha(15);
                 shape::fill_gradient_docked(painter,rect,dock,flare,flare_h,radius,sheen,Color32::TRANSPARENT,(rect.width()*0.6).min(64.0),feather);
@@ -4037,10 +4037,10 @@ impl App {
                     else {Rect::from_min_max(rect.min+Vec2::new(0.5,0.5),rect.max-Vec2::new(0.0,0.5))};
                 painter.add(egui::Shape::line(shape::outline_docked(edge,dock,flare,flare_h,(radius-0.5).max(0.0)),egui::Stroke::new(1.0_f32,self.glass_rim())));
             }
-            return;
+            return fill;
         }
-        shape::fill(painter,rect,flare,flare_h,radius,self.glass_fill(),feather);
-        if !skin.is_glass() {return;}
+        let fill = shape::fill(painter,rect,flare,flare_h,radius,self.glass_fill(),feather);
+        if !skin.is_glass() {return fill;}
         // 玻璃厚度带来的上亮下暗：顶部白光在前 60% 高度（最多 64 点）内淡出；浅色玻璃更亮。
         if skin==model::Skin::GlassLight {
             let sheen=Color32::from_white_alpha(15);
@@ -4050,6 +4050,7 @@ impl App {
             let edge=Rect::from_min_max(rect.min+Vec2::new(0.5,0.0),rect.max-Vec2::new(0.5,0.5));
             painter.add(egui::Shape::line(shape::outline(edge,flare,flare_h,(radius-0.5).max(0.0)),egui::Stroke::new(1.0_f32,self.glass_rim())));
         }
+        fill
     }
 
     /// 拿起时沿岛体轮廓的一圈柔光：外圈宽而淡，内圈细而亮。

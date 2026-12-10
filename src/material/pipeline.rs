@@ -675,9 +675,9 @@ mod tests {
                 let scan = |x, y| i16::from(pixels[4 * (y * width + x) + 1]);
                 let recessed_columns = (260..390)
                     .filter(|&x| {
-                        let rim = (29..35).map(|y| scan(x, y)).max().unwrap();
+                        let neighboring = (34..37).chain(45..50).map(|y| scan(x, y)).max().unwrap();
                         let inside = (37..45).map(|y| scan(x, y)).max().unwrap();
-                        inside - rim > 14
+                        inside - neighboring > 14
                     })
                     .count();
                 assert!(recessed_columns < 40, "距离真实上沿约一圈像素的位置还有整段内框：{recessed_columns} 列");
@@ -780,6 +780,64 @@ mod tests {
                 assert!(free_edge > 72, "{dock:?}，相位 {time}，自由边丢失反光：{free_edge}");
             }
         }
+    }
+
+    #[test]
+    #[ignore = "需要本机 Direct3D 12，显式检查透镜横跨深浅背景时的边缘衔接"]
+    fn dx12_lens_blends_into_the_desktop_at_the_expanded_edge() {
+        let state = dx12_state();
+        let mut pipeline = Pipeline::new(&state, super::super::GLASS_LENS_SHADER).unwrap();
+        let (width, height) = (512, 256);
+        let capture = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+        let body = egui::Rect::from_min_size(egui::pos2(44.0, 0.0), egui::vec2(424.0, 225.0));
+        let geometry = super::super::Geometry::from_rects(body, capture, (0, 0), 1.0).unwrap();
+        let boundary = 65;
+        let dark = [58, 38, 21, 255];
+        let white = [238, 244, 247, 255];
+        let plate = CleanPlate {
+            geometry,
+            bgra: [dark.repeat(width * boundary), white.repeat(width * (height - boundary))].concat(),
+            brightness: 0.74,
+            revision: 1,
+        };
+        let mut frame = Frame {
+            capture: [0.0, 0.0, width as f32, height as f32],
+            body: geometry.body,
+            shape: [32.0, 1.0, -1.0, -1.0],
+            notch: [0.0, crate::app::FLARE_H, 1.0, 0.0],
+            env: [1.75, 0.74, 1.0, 1.0],
+            ..Default::default()
+        };
+        frame.params[0][0] = 1.0;
+        let shape = pipeline.callback(capture, frame, Some(&plate), Dock::Top).unwrap();
+        let mut rgba = render_pixels(&state, capture, shape);
+        let swizzle = matches!(state.target_format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+        assert_eq!(rgba[4 * (110 * width + 256) + 3], 255, "玻璃中央应完整显示折射底片");
+        for (pixel, backdrop) in rgba.chunks_exact_mut(4).zip(plate.bgra.chunks_exact(4)) {
+            if swizzle { pixel.swap(0, 2); }
+            let keep = u16::from(255 - pixel[3]);
+            for channel in 0..3 {
+                pixel[channel] = pixel[channel].saturating_add((u16::from(backdrop[2 - channel]) * keep / 255) as u8);
+            }
+            pixel[3] = 255;
+        }
+        if let Some(path) = std::env::var_os("DAOZAI_LENS_SEAM_PREVIEW") {
+            image::save_buffer(path, &rgba, width as u32, height as u32, image::ColorType::Rgba8).unwrap();
+        }
+        let red = |x, y| i16::from(rgba[4 * (y * width + x)]);
+        for x in [45, 46, 465, 466] {
+            for y in [boundary - 3, boundary + 5] {
+                let original = i16::from(plate.bgra[4 * (y * width + x) + 2]);
+                let actual = red(x, y);
+                assert!((actual - original).abs() <= 18, "透镜边缘和桌面断开：({x}, {y})，桌面 {original}，合成 {actual}");
+            }
+        }
+        let row = boundary + 5;
+        for x in (42..58).chain(453..469) {
+            let delta = (red(x + 1, row) - red(x, row)).abs();
+            assert!(delta <= 28, "白色窗口内出现明显色阶：({x}, {row})，亮度差 {delta}");
+        }
+        assert!(red(256, 110) < 170, "玻璃内部应保留透镜着色");
     }
 
     #[test]
