@@ -783,6 +783,62 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "需要本机 Direct3D 12，显式检查常驻刘海的两个贴边角"]
+    fn dx12_lens_resident_light_reaches_both_notch_shoulders() {
+        let state = dx12_state();
+        let mut pipeline = Pipeline::new(&state, super::super::GLASS_LENS_SHADER).unwrap();
+        let (width, height) = (512, 64);
+        let swizzle = matches!(state.target_format, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb);
+        let red = if swizzle { 2 } else { 0 };
+        let capture = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width as f32, height as f32));
+        for ppp in [1.0, 1.25] {
+            let logical_capture = egui::Rect::from_min_size(egui::Pos2::ZERO, capture.size() / ppp);
+            let body = egui::Rect::from_min_size(egui::pos2(52.0 / ppp, 0.0), egui::vec2(408.0 / ppp, 30.0));
+            let geometry = super::super::Geometry::from_rects(body, logical_capture, (0, 0), ppp).unwrap();
+            let plate = CleanPlate {
+                geometry, bgra: [84, 51, 32, 255].repeat(width * height), brightness: 0.18, revision: 1,
+            };
+            let mut frame = Frame {
+                capture: [0.0, 0.0, width as f32, height as f32],
+                body: geometry.body,
+                shape: [12.5 * ppp, 0.0, -1.0, -1.0],
+                notch: [5.0 * ppp, 8.0 * ppp, 1.0, 0.0],
+                env: [0.0, 0.18, ppp, 1.0],
+                ..Default::default()
+            };
+            frame.params[0][0] = 1.0;
+            for time in [0.0, 1.75, 3.5, 5.25] {
+                frame.env[0] = time;
+                let shape = pipeline.callback(capture, frame, Some(&plate), Dock::Top).unwrap();
+                let pixels = render_pixels(&state, capture, shape);
+                if ppp == 1.0 && time == 0.0 {
+                    if let Some(path) = std::env::var_os("DAOZAI_LENS_RESIDENT_PREVIEW") {
+                        let mut rgba = pixels.clone();
+                        for (pixel, backdrop) in rgba.chunks_exact_mut(4).zip(plate.bgra.chunks_exact(4)) {
+                            if swizzle { pixel.swap(0, 2); }
+                            let keep = u16::from(255 - pixel[3]);
+                            for channel in 0..3 {
+                                pixel[channel] = pixel[channel].saturating_add((u16::from(backdrop[2 - channel]) * keep / 255) as u8);
+                            }
+                            pixel[3] = 255;
+                        }
+                        image::save_buffer(path, &rgba, width as u32, height as u32, image::ColorType::Rgba8).unwrap();
+                    }
+                }
+                for x in (52..55).chain(457..460) {
+                    for y in 1..4 {
+                        let i = 4 * (y * width + x);
+                        assert_eq!(pixels[i + 3], 255, "肩部底色缺失 ({x}, {y})");
+                        let glow = pixels[i + red];
+                        assert!(glow >= 31, "肩部只剩底色：DPI {ppp}，相位 {time}，像素 ({x}, {y})，亮度 {glow}");
+                    }
+                }
+                assert_eq!(pixels[4 * (width + 42) + 3], 0, "轮廓外应透明");
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "需要本机 Direct3D 12，显式检查常驻和极简光纹"]
     fn dx12_lens_light_moves_without_a_backdrop_in_resident_and_minimal_modes() {
         let state = dx12_state();
