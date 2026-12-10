@@ -12041,7 +12041,8 @@ fn mcp_setup_selects_client_and_enables_on_explicit_copy() {
     let output = draw(&mut h, vec![]);
     assert!(label(&output, "工具权限").is_none());
     for example in [
-        "待办提醒 · “明天下午 3 点提醒我交周报”",
+        "写入待办 · “把会议纪要里的行动项加到岛仔待办”",
+        "到点提醒 · “明天下午 3 点提醒我交周报”",
         "查询日程 · “查一下岛仔里今天有哪些日程”",
         "专注计时 · “开始 25 分钟专注”或“暂停计时”",
     ] {
