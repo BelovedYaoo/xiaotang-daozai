@@ -155,6 +155,7 @@ pub struct Env {
     pub recording: bool,
     /// 所在屏幕已触发全屏隐藏或游戏防误触。
     pub fullscreen_hidden: bool,
+    pub island_hotkey_pressed: bool,
     /// 前台浏览器的顶部是否与岛重叠；岛仔自身窗口或暂不可读时为 None。
     pub browser_at_top: Option<bool>,
     pub media: NowPlaying,
@@ -188,7 +189,7 @@ impl Default for Env {
             clock: String::new(), today: String::new(), date: String::new(),
             battery: None, charging: false, network: None, cursor: None, desktop_cursor: None,
             cancel_position_drag: false, primary_down: None, idle_seconds: None, screen_locked: false,
-            recording: false, fullscreen_hidden: false, browser_at_top: None, media: NowPlaying::default(),
+            recording: false, fullscreen_hidden: false, island_hotkey_pressed: false, browser_at_top: None, media: NowPlaying::default(),
             volume: None, bt: Vec::new(), bt_ready: false, receivers: Vec::new(),
             screen: None, backdrop: None, glass_blur: false, opaque_surface: false,
             #[cfg(all(windows, feature = "sdk-material"))]
@@ -238,6 +239,8 @@ pub enum Cmd {
     RequestQqNotifications,
     DisconnectNotifications,
     SetAutostart(bool),
+    #[cfg(windows)]
+    SetIslandHotkey { enabled: bool, key: String },
     AddFiles,
     DragFile(PathBuf),
     QuotaRefresh,
@@ -886,6 +889,7 @@ pub struct App {
     pub(crate) page_height: Spring,
     pub(crate) open: bool,
     hold_open: bool,
+    hotkey_waiting_for_mouse: bool,
     /// 顶栏为图钉让位的动画进度。
     pub(crate) hold_slot: f32,
     hover_since: Option<f64>,
@@ -1002,6 +1006,8 @@ pub struct App {
 
     forced_open_until:f64,
     pub(crate) mouse_passthrough_enabled: bool,
+    #[cfg(windows)]
+    pub island_hotkey_error: bool,
     pub settings_open:bool,
     settings_window:std::sync::Arc<std::sync::Mutex<crate::settings_window::State>>,
     pub displays:Vec<crate::display_layout::Display>,
@@ -1178,6 +1184,7 @@ impl App {
             hover_open_area: None,
             hover_lock: false,
             hold_open: false,
+            hotkey_waiting_for_mouse: false,
             hold_slot: 0.0,
             reveal: 0.0,
             position_drag: None,
@@ -1265,6 +1272,8 @@ impl App {
             #[cfg(feature="sdk-js")]
             settings_plugin:None,
             mouse_passthrough_enabled: false,
+            #[cfg(windows)]
+            island_hotkey_error: false,
             forced_open_until:0.0, settings_open:false, settings_window:std::sync::Arc::new(std::sync::Mutex::new(crate::settings_window::State::load())), displays:Vec::new(), browser_at_top:false, browser_minimal_active:false, glass_tint:0.0, fluid:Default::default(), fluid_origin:Pos2::ZERO, fluid_art:None, fluid_title:String::new(), screen:None, horizontal_width:WIN_W, settings_focus_requested:false, settings_tab:0, settings_category:0, messenger_statuses:Default::default(), notification_apps:model::NotificationApps::load(), subpage:None, task_dialog:None,
             listener_status: crate::tr!("尚未连接", "Not connected").into(),
             notification_bell_until: 0.0, notification_bell_at: -10.0, notice: None, hud_notice: None, hud_alpha: 0.0, notice_width:Spring::new(0.0,CLOSE.0,CLOSE.1), notice_details:false, pending_messengers:Vec::new(), messenger_scroll:0.0, alerts: Default::default(), history: Default::default(), pending: vec![],
@@ -2777,6 +2786,12 @@ impl App {
         let previous_menu=self.shelf_menu_rect.take();
         let inside = !env.fullscreen_hidden && env.cursor.is_some_and(|c| hit.contains(c) || previous_menu.is_some_and(|r|r.contains(c)));
         let can_keep_hover = !env.fullscreen_hidden && !env.screen_locked && self.position_drag.is_none();
+        if !can_keep_hover {
+            self.hotkey_waiting_for_mouse = false;
+        } else if self.hotkey_waiting_for_mouse && inside {
+            self.hotkey_waiting_for_mouse = false;
+            self.hover_lock = false;
+        }
         if !can_keep_hover || !self.open && !self.hover_lock {
             self.hover_open_area = None;
         }
@@ -2903,9 +2918,29 @@ impl App {
             || !env.cursor.is_some_and(|point|self.pinned_entry_rects.iter().any(|(edge,rect)|*edge==dock && rect.contains(point))));
         #[cfg(feature="sdk-js")]
         self.pinned_entry_rects.clear();
+        let was_open = self.open;
+        let mut hotkey_closed = false;
+        if env.island_hotkey_pressed && can_keep_hover && !self.is_editing() && !island_prompt_pending {
+            self.forced_open_until = 0.0;
+            if self.open {
+                self.hold_open = false;
+                self.hover_lock = true;
+                #[cfg(windows)]
+                if plugin_notice_detail { self.close_plugin_notice_detail(); }
+                #[cfg(feature="sdk-js")]
+                { self.plugin_keyboard = None; }
+                self.hotkey_waiting_for_mouse = false;
+                hotkey_closed = true;
+            } else {
+                self.leave_since = None;
+                self.hover_lock = false;
+                self.hotkey_waiting_for_mouse = !inside;
+                self.expand_page();
+            }
+        }
         let hover_wants_open = (page_hover || self.open && opening_area_hovered) && !self.hover_lock
             && (self.compact_notices() || self.notice.is_none() || self.open);
-        let want = plugin_notice_detail || self.hold_open || hover_wants_open || self.open && on_notice || (self.open && self.t<self.forced_open_until) || self.drag_hot || plugin_drop_hovered || volume_dragging || (self.is_editing() && self.open);
+        let want = plugin_notice_detail || self.hold_open || self.hotkey_waiting_for_mouse || hover_wants_open || self.open && on_notice || (self.open && self.t<self.forced_open_until) || self.drag_hot || plugin_drop_hovered || volume_dragging || (self.is_editing() && self.open);
         #[cfg(feature="sdk-js")]
         let want = {
             if crate::plugin_status_ui::plugin_actions_blocked(env) || plugin_notice_detail {
@@ -2915,8 +2950,8 @@ impl App {
             }
             want || self.open && (self.plugin_keyboard.is_some() || self.plugins.island_prompt_pending())
         };
-        let was_open = self.open;
-        self.morph(want, inside, env.t, dt);
+        let want = want && !hotkey_closed;
+        self.morph(want, hotkey_closed, env.t, dt);
         #[cfg(feature="sdk-js")]
         if !self.open || env.screen_locked || env.fullscreen_hidden {
             if let Some(saved) = self.pinned_return_page.take() {
@@ -4076,7 +4111,7 @@ impl App {
     }
 
     /// 悬停状态机：意图缓冲 → 弹簧展开 → 离开延迟 → 临界阻尼收起；全程可打断。
-    fn morph(&mut self, want: bool, inside: bool, t: f64, dt: f32) {
+    fn morph(&mut self, want: bool, close_now: bool, t: f64, dt: f32) {
         let (bw, bh) = self.base_size();
         if self.fullscreen_hidden || self.position_drag.is_some() {
             // 全屏期间清掉悬停意图，鼠标离开原区域后才重新接受悬停。
@@ -4121,7 +4156,7 @@ impl App {
             self.hover_since = None;
             if self.open {
                 let since = *self.leave_since.get_or_insert(t);
-                if t - since >= LEAVE_DELAY {
+                if close_now || t - since >= LEAVE_DELAY {
                     self.open = false;
                     self.music_volume_open=false;
                     self.leave_since = None;
@@ -4139,7 +4174,6 @@ impl App {
                 self.h.target = bh;
             }
         }
-        let _ = inside;
         self.page_height.target=self.expanded_height();
         if self.open {self.h.target=self.page_height.target;}
         self.page_height.step(dt);
