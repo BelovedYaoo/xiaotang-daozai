@@ -4777,7 +4777,7 @@ fn empty_todo_draft_can_be_cancelled_by_clicking_elsewhere(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for text in ["","   "]{
         let mut h=H::new();let mut r=feature_raster();h.app.todos.items=vec![crate::model::TodoItem{text:"保留任务".into(),due:None,done_on:None,reminded:false,..Default::default()}];h.app.todos.save();
-        h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));
+        h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(348.0,43.0));
         assert!(h.app.adding,"点击添加后应保留空白输入框");
         if !text.is_empty(){h.frame(vec![egui::Event::Text(text.into())]);}
         h.cmds.clear();h.click(H::local(65.0,60.0));
@@ -4810,7 +4810,7 @@ fn editor_ime_confirmation_keeps_calendar_and_task_drafts_open(){
 #[test]
 fn todo_ime_first_backspace_keeps_committed_text(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));
+    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(348.0,43.0));
     h.frame(vec![egui::Event::Text("保留文字".into())]);
     h.frame(vec![egui::Event::Key{key:egui::Key::Backspace,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()},egui::Event::Ime(egui::ImeEvent::Enabled)]);
     assert_eq!(h.app.buf,"保留文字","开始组合输入的同一帧，退格只能交给输入法");
@@ -4822,7 +4822,7 @@ fn todo_ime_first_backspace_keeps_committed_text(){
 #[test]
 fn todo_ime_focus_change_preserves_empty_draft(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));h.cmds.clear();
+    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(348.0,43.0));h.cmds.clear();
     h.frame(vec![egui::Event::Ime(egui::ImeEvent::Enabled),egui::Event::WindowFocused(false)]);
     assert!(h.app.adding,"输入法候选窗口造成的失焦不能取消空白待办");
     assert!(h.app.open);
@@ -4838,7 +4838,7 @@ fn todo_ime_focus_change_preserves_empty_draft(){
 fn todo_ime_confirmation_does_not_submit_or_cancel_the_draft(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for key in [egui::Key::Enter,egui::Key::Escape]{
-        let mut h=H::new();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));
+        let mut h=H::new();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(348.0,43.0));
         h.frame(vec![egui::Event::Ime(egui::ImeEvent::Enabled)]);
         h.frame(vec![egui::Event::Key{key,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()},egui::Event::Ime(egui::ImeEvent::Commit("中文".into())),egui::Event::Ime(egui::ImeEvent::Disabled)]);
         assert!(h.app.adding,"输入法确认或取消候选不能同时结束待办编辑");
@@ -4852,7 +4852,7 @@ fn todo_ime_confirmation_does_not_submit_or_cancel_the_draft(){
 #[test]
 fn todo_ime_candidate_closing_does_not_discard_the_empty_draft(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));
+    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(348.0,43.0));
     h.frame(vec![egui::Event::Ime(egui::ImeEvent::Enabled)]);
     h.frame(vec![egui::Event::Ime(egui::ImeEvent::Disabled),egui::Event::WindowFocused(false)]);
     assert!(h.app.adding,"关闭输入法候选窗口的同一帧不能取消空白草稿");
@@ -4870,7 +4870,7 @@ fn todo_ime_event_variants_preserve_mixed_text_and_resume_plain_input(){
         ("取消候选",vec![vec![egui::ImeEvent::Enabled,egui::ImeEvent::Preedit("pin".into())],vec![egui::ImeEvent::Preedit(String::new()),egui::ImeEvent::Disabled]],""),
     ];
     for (name,frames,expected) in cases {
-        let mut h=H::new();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));
+        let mut h=H::new();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(348.0,43.0));
         h.frame(vec![egui::Event::Text("中文 ABC ".into())]);
         for events in frames {h.frame(events.into_iter().map(egui::Event::Ime).collect());}
         assert_eq!(h.app.buf,format!("中文 ABC {expected}"),"事件模式：{name}");
@@ -4886,7 +4886,7 @@ fn todo_ime_event_variants_preserve_mixed_text_and_resume_plain_input(){
 #[test]
 fn blank_todo_draft_closes_when_window_focus_is_lost(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));
+    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(348.0,43.0));
     h.cmds.clear();h.frame(vec![egui::Event::WindowFocused(false)]);
     assert!(!h.app.is_editing(),"点击其他软件后空白草稿应自动退出");
     assert!(h.app.todos.items.is_empty());
@@ -4896,9 +4896,9 @@ fn blank_todo_draft_closes_when_window_focus_is_lost(){
 #[test]
 fn todo_input_requests_window_focus_once_and_preserves_typed_drafts(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.cmds.clear();h.click(H::local(70.0,109.0));
+    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.cmds.clear();h.click(H::local(348.0,43.0));
     assert_eq!(h.cmds.iter().filter(|cmd|matches!(cmd,crate::app::Cmd::Focus)).count(),1,"新建时只应请求一次窗口焦点");
-    h.click(H::local(280.0,46.0));assert!(h.app.adding,"点击输入框不能取消草稿");
+    h.click(H::local(280.0,43.0));assert!(h.app.adding,"点击输入框不能取消草稿");
     h.frame(vec![egui::Event::Text("尚未保存的内容".into())]);h.cmds.clear();
     h.click(H::local(65.0,60.0));h.frame(vec![egui::Event::WindowFocused(false)]);
     for _ in 0..20{h.frame(vec![]);}
@@ -4910,7 +4910,7 @@ fn todo_input_requests_window_focus_once_and_preserves_typed_drafts(){
 fn switching_apps_cancels_only_empty_new_todos(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
     for text in ["","   ","保留未提交的内容"]{
-        let mut h=H::new();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(70.0,109.0));
+        let mut h=H::new();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(348.0,43.0));
         if !text.is_empty(){h.frame(vec![egui::Event::Text(text.into())]);}
         h.cmds.clear();h.app.foreground_changed(&h.ctx);h.frame(vec![]);
         assert_eq!(h.app.adding,!text.trim().is_empty());
@@ -4933,14 +4933,14 @@ fn drink_adds_water_and_todo_can_be_added() {
 
     h.app.go(4, 1.0);
     h.hover(H::local(300.0, 60.0), 0.8);
-    h.click(H::local(70.0, 109.0));
+    h.click(H::local(348.0, 43.0));
     assert!(h.app.adding);
     h.hover(H::local(300.0, 60.0), 0.4);
     h.frame(vec![egui::Event::Text("写周报".into())]);
     h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
     h.hover(H::local(300.0, 60.0), 0.1);
     assert_eq!(h.app.todos.items.first().map(|t| t.text.as_str()), Some("写周报"));
-    assert!(!h.app.adding);
+    assert!(h.app.adding && h.app.buf.is_empty(), "回车保存后可以继续输入下一条");
 }
 
 #[test]
@@ -5512,7 +5512,7 @@ fn focus_completion_offers_starting_the_break(){
 fn todo_wrap_shows_two_lines_without_shifting_actions_to_another_item() {
     let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = H::new();
-    let titles = ["测试一下字符串长度，换行", "今晚值班", "周五下班前把新版报价单发给王老师，附上交付时间表，并确认第二批样品的到货日期。"];
+    let titles = ["周五下班前把新版报价单发给王老师，附上交付时间表，并确认第二批样品的到货日期。", "今晚值班", "测试一下字符串长度，换行"];
     h.app.todos.items = titles.into_iter().map(crate::model::TodoItem::new).collect();
     h.app.show_page(4);
     h.hover(H::local(170.0, 65.0), 1.0);
@@ -5524,9 +5524,8 @@ fn todo_wrap_shows_two_lines_without_shifting_actions_to_another_item() {
             egui::Shape::Text(t) if row.contains(t.visual_bounding_rect().center()) => Some(t),
             _ => None,
         }).flat_map(|t| t.galley.rows.iter().map(|line| line.glyphs.iter().map(|g| g.chr).collect())).collect();
-        assert_eq!(lines.len(), [2, 1, 2][i], "条目 {i} 的行数");
-        if i == 0 { assert!(!lines[1].starts_with('，'), "逗号应跟在前一个字后面"); }
-        if i < 2 {
+        assert_eq!(lines.len(), [2, 1, 1][i], "条目 {i} 的行数");
+        if i > 0 {
             assert_eq!(lines.concat(), *title);
         } else {
             assert!(!lines[0].contains('…') && lines[1].ends_with('…'));
@@ -5534,12 +5533,12 @@ fn todo_wrap_shows_two_lines_without_shifting_actions_to_another_item() {
         }
         for action in ["todo-reminder", "todo-delete"] {
             let button = h.ctx.read_response(egui::Id::new(("card", true, (action, i)))).unwrap().rect;
-            assert!(row.contains(button.center()), "操作应落在本条待办内");
+            assert_eq!(button.center().y, row.top() + 9.5, "操作应与本条待办的首行对齐");
         }
         rows.push(row);
     }
     assert!(rows.windows(2).all(|pair| pair[0].bottom() <= pair[1].top()));
-    h.click(egui::pos2(rows[0].center().x, rows[0].bottom() - 3.0));
+    h.click(H::local(136.0, 79.0));
     assert!(h.app.todos.items[0].done_on.is_some() && h.app.todos.items[1].done_on.is_none());
 }
 
@@ -5557,7 +5556,7 @@ fn todo_wrap_can_scroll_to_the_last_double_line_item() {
     let id = egui::Id::new(("card", true, ("todo", 4usize, text)));
     let last = h.ctx.read_response(id).expect("滚到列表末尾须显示最后一条长待办").rect;
     assert!(last.bottom() <= H::local(0.0, 124.0).y);
-    h.click(last.center());
+    h.click(egui::pos2(H::local(136.0, 0.0).x, last.top() + 9.5));
     assert!(h.app.todos.items[4].done_on.is_some());
 }
 
@@ -5573,60 +5572,70 @@ fn todo_completed_items_move_down_and_undo_restores_the_original_order(){
 }
 
 #[test]
-fn todo_edit_choice_can_edit_other_rows_and_completed_items(){
+fn todo_can_edit_rows_and_completed_items_in_place(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.todos.items=["第一项","第二项","已完成任务"].into_iter().map(crate::model::TodoItem::new).collect();h.app.todos.items[2].done_on=Some("2026-10-28".into());
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click_text("改一下");
-    assert!(h.app.editing.is_none(),"多条待办应先选择，不能默认修改第一项");h.frame(vec![]);h.click_text("第二项");
+    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);
+    let row=h.ctx.read_response(egui::Id::new(("card",true,("todo",1usize,"第二项")))).unwrap().rect;
+    h.click_text("第二项");
+    assert!(row.contains_rect(h.app.todo_input_rect.unwrap()),"输入框应留在原来的事项行内");
     assert_eq!(h.app.editing,Some(1));h.app.buf="第二项已修改".into();h.frame(vec![egui::Event::Key{key:egui::Key::Enter,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);
     assert_eq!(h.app.todos.items[0].text,"第一项");assert_eq!(h.app.todos.items[1].text,"第二项已修改");assert!(h.app.todos.items[2].done_on.is_some());
-    h.frame(vec![]);h.click_text("改一下");h.frame(vec![]);h.click_text("已完成任务");assert_eq!(h.app.editing,Some(2));
+    h.frame(vec![]);h.click_text("已完成任务");assert_eq!(h.app.editing,Some(2));
     h.frame(vec![egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);assert!(!h.app.is_editing());assert!(h.app.todos.items[2].done_on.is_some());
 }
 
 #[test]
-fn todo_edit_choice_keeps_a_single_completed_task_editable(){
+fn todo_keeps_a_single_completed_task_editable(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.todos.items=vec![crate::model::TodoItem::new("已完成任务")];h.app.todos.items[0].done_on=Some("2026-10-28".into());
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click_text("改一下");assert_eq!(h.app.editing,Some(0),"只有一条时可直接编辑，完成状态不能禁用编辑");
+    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click_text("已完成任务");assert_eq!(h.app.editing,Some(0),"完成状态不能禁用编辑");
+    h.app.buf="已完成任务（修改）".into();
+    let save=h.ctx.read_response(egui::Id::new(("card",true,("todo-save",0usize)))).unwrap().rect;
+    h.click(save.center());
+    assert_eq!(h.app.todos.items[0].text,"已完成任务（修改）");
+    assert!(h.app.todos.items[0].done_on.is_some() && h.app.editing.is_none());
 }
 
 #[test]
-fn todo_edit_choice_reaches_scrolled_items_and_cancels_without_changes(){
+fn todo_inline_edit_reaches_scrolled_items_and_cancels_without_changes(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.todos.items=(0..7).map(|i|crate::model::TodoItem::new(format!("任务 {i}"))).collect();
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click_text("改一下");assert!(h.app.editing.is_none());
-    h.hover(H::local(300.0,60.0),0.2);for _ in 0..7{h.wheel(-24.0);}assert_eq!(h.app.page(),4,"选择事项时滚到末尾也不能翻页");h.frame(vec![]);h.click_text("任务 6");assert_eq!(h.app.editing,Some(6));
+    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);
+    for _ in 0..7{h.wheel(-24.0);}assert_eq!(h.app.page(),4,"滚到待办末尾也不能翻页");h.frame(vec![]);h.click_text("任务 6");assert_eq!(h.app.editing,Some(6));
     h.frame(vec![egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);assert!(!h.app.is_editing());assert_eq!(h.app.todos.items[6].text,"任务 6");assert!(h.app.todos.items.iter().all(|t|t.done_on.is_none()));
 }
 
 #[test]
 fn todo_completed_reordering_does_not_complete_the_next_item_on_a_double_click(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.todos.items=["任务甲","任务乙","任务丙"].into_iter().map(crate::model::TodoItem::new).collect();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);
-    let point=H::local(212.0,46.0);h.click(point);h.frame(vec![]);h.click(point);h.frame(vec![]);
+    let point=H::local(136.0,64.5);h.click(point);h.frame(vec![]);h.click(point);h.frame(vec![]);
     assert!(h.app.todos.items[0].done_on.is_some());assert!(h.app.todos.items[1].done_on.is_none(),"首项下移后，快速连点不能误完成下一项");
-    h.click_text("任务甲");h.frame(vec![]);assert!(h.app.todos.items.iter().all(|t|t.done_on.is_none()));assert_eq!(h.app.todos.display_order("2026-10-28"),vec![0,1,2]);
+    let check=h.ctx.read_response(egui::Id::new(("card",true,("todo-check",0usize)))).unwrap().rect;
+    h.click(check.center());h.frame(vec![]);assert!(h.app.todos.items.iter().all(|t|t.done_on.is_none()));assert_eq!(h.app.todos.display_order("2026-10-28"),vec![0,1,2]);
 }
 
 #[test]
-fn todo_edit_choice_can_cancel_without_toggling_or_deleting_items(){
+fn todo_inline_edit_can_cancel_without_toggling_or_deleting_items(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.todos.items=["任务甲","任务乙"].into_iter().map(crate::model::TodoItem::new).collect();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);
-    h.click_text("改一下");h.frame(vec![]);h.click_text("取消");assert!(!h.app.is_editing());assert_eq!(h.app.todos.items.len(),2);assert!(h.app.todos.items.iter().all(|t|t.done_on.is_none()));
-    h.frame(vec![]);h.click_text("改一下");h.frame(vec![egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);assert!(!h.app.is_editing());assert_eq!(h.app.todos.items.len(),2);
+    h.click_text("任务甲");h.app.buf="未保存的修改".into();
+    h.frame(vec![egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);
+    assert!(!h.app.is_editing());assert_eq!(h.app.todos.items.len(),2);assert!(h.app.todos.items.iter().all(|t|t.done_on.is_none()));assert_eq!(h.app.todos.items[0].text,"任务甲");
 }
 
 #[test]
-fn todo_edit_choice_keeps_the_selected_item_when_an_earlier_item_is_deleted(){
+fn todo_inline_edit_keeps_the_selected_item_when_an_earlier_item_is_deleted(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();h.app.todos.items=["第一项","第二项","第三项"].into_iter().map(crate::model::TodoItem::new).collect();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);
-    h.click_text("改一下");h.frame(vec![]);h.click_text("第二项");h.frame(vec![]);h.click(h.ctx.read_response(egui::Id::new(("card",true,("todo-delete",0usize)))).unwrap().rect.center());
+    h.click_text("第二项");h.frame(vec![]);h.click(h.ctx.read_response(egui::Id::new(("card",true,("todo-delete",0usize)))).unwrap().rect.center());
     assert_eq!(h.app.editing,Some(0),"删除前面的条目后，编辑目标仍须是第二项");h.app.buf="第二项已修改".into();h.frame(vec![egui::Event::Key{key:egui::Key::Enter,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);assert_eq!(h.app.todos.items.iter().map(|t|t.text.as_str()).collect::<Vec<_>>(),["第二项已修改","第三项"]);
 }
 
 #[test]
-#[ignore="按需导出待办完成排序和点选编辑的实际画面"]
-fn todo_edit_choice_gallery(){
+#[ignore="按需导出待办清单和原位编辑的实际画面"]
+fn todo_inline_edit_gallery(){
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let dest=std::path::PathBuf::from(std::env::var_os("DAOZAI_TODO_PREVIEW_DIR").expect("需指定预览目录"));std::fs::create_dir_all(&dest).unwrap();
-    for skin in [crate::model::Skin::Classic,crate::model::Skin::Cream]{for choosing in [false,true]{
-        let mut h=H::new();h.app.settings.skin=skin;h.app.todos.items=["测试一下字符串长度，换行","今晚值班","周五下班前把新版报价单发给王老师，附上交付时间表并确认样品的到货日期。"].into_iter().map(crate::model::TodoItem::new).collect();h.app.todos.items[2].done_on=Some("2026-11-06".into());h.app.show_page(4);h.app.todo_choosing=choosing;
-        let mut raster=feature_raster();shoot_feature(&mut h,&mut raster,&dest,&format!("todo-{}-{}",skin.key(),if choosing{"choose"}else{"list"}),90,Some(H::local(175.0,70.0)),"2026-11-06");
+    for skin in [crate::model::Skin::Classic,crate::model::Skin::Cream]{for editing in [false,true]{
+        let mut h=H::new();h.app.settings.skin=skin;h.app.todos.items=["整理会议资料","确认下一期要用的录屏和素材清单","回复设计评审意见"].into_iter().map(crate::model::TodoItem::new).collect();h.app.todos.items[2].done_on=Some("2026-11-06".into());h.app.show_page(4);
+        if editing {h.app.editing=Some(1);h.app.buf=h.app.todos.items[1].text.clone();}
+        let mut raster=feature_raster();shoot_feature(&mut h,&mut raster,&dest,&format!("todo-{}-{}",skin.key(),if editing{"edit"}else{"list"}),90,Some(H::local(104.0,85.0)),"2026-11-06");
     }}
 }
 
@@ -7464,34 +7473,35 @@ fn code_copy_confirmation_stays_below_the_island_and_does_not_capture_hover() {
 }
 
 #[test]
-fn adding_a_todo_saves_content_then_offers_an_optional_reminder() {
+fn adding_todos_keeps_typing_focus_and_leaves_reminders_optional() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());
-    for remind in [false,true] {
-        let mut h=H::new();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);
-        h.click(H::local(70.0,109.0));h.frame(vec![egui::Event::Text("提交产品方案".into())]);
-        h.frame(vec![egui::Event::Key{key:egui::Key::Enter,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);
-        assert_eq!(h.app.todos.items[0].text,"提交产品方案");
-        assert!(h.app.todos.items[0].due.is_none());
-        assert!(h.app.task_dialog.is_some(),"保存内容后应进入可选提醒步骤");
-        assert_eq!(crate::model::TodoList::load().items[0].text,"提交产品方案");
-        h.frame(vec![egui::Event::Key{key:egui::Key::Enter,physical_key:None,pressed:false,repeat:false,modifiers:Default::default()}]);
-        if remind {
-            let initial=chrono::NaiveDateTime::parse_from_str(&h.app.task_dialog.as_ref().unwrap().picker.due(),"%Y-%m-%d %H:%M").unwrap();
-            h.hover(H::local(235.0,77.0),0.4);h.wheel(-40.0);h.picker_click("完成");
-            let expected=(initial+chrono::Duration::days(1)).format("%Y-%m-%d %H:%M").to_string();
-            assert_eq!(h.app.todos.items[0].due.as_deref(),Some(expected.as_str()));
-        }else{h.picker_click("暂不提醒");assert!(h.app.todos.items[0].due.is_none());}
-        assert!(h.app.task_dialog.is_none());
-        assert!(h.app.todos.items[0].done_on.is_none());
-        assert_eq!(crate::model::TodoList::load().items[0].due,h.app.todos.items[0].due);
-    }
+    let mut h=H::new();h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);
+    h.click_text("记一条待办…");
+    h.frame(vec![egui::Event::Text("提交产品方案".into())]);
+    h.frame(vec![egui::Event::Key{key:egui::Key::Enter,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);
+    assert!(h.app.task_dialog.is_none(),"回车保存不应弹出提醒");
+    h.frame(vec![egui::Event::Text("确认评审时间".into())]);
+    h.click_text("添加");
+    assert_eq!(h.app.todos.items.iter().map(|item| item.text.as_str()).collect::<Vec<_>>(), ["确认评审时间","提交产品方案"]);
+    assert!(h.app.todos.items.iter().all(|item| item.due.is_none()));
+    assert!(h.app.task_dialog.is_none(),"点击添加也不应弹出提醒");
+    assert_eq!(crate::model::TodoList::load().items.len(),2);
+
+    let reminder=h.ctx.read_response(egui::Id::new(("card",true,("todo-reminder",0usize)))).unwrap().rect;
+    h.click(reminder.center());
+    let initial=chrono::NaiveDateTime::parse_from_str(&h.app.task_dialog.as_ref().unwrap().picker.due(),"%Y-%m-%d %H:%M").unwrap();
+    h.hover(H::local(235.0,77.0),0.4);h.wheel(-40.0);h.picker_click("完成");
+    let expected=(initial+chrono::Duration::days(1)).format("%Y-%m-%d %H:%M").to_string();
+    assert_eq!(h.app.todos.items[0].due.as_deref(),Some(expected.as_str()));
+    assert_eq!(crate::model::TodoList::load().items[0].due,h.app.todos.items[0].due);
+    assert!(h.app.todos.items[0].done_on.is_none() && h.app.todos.items[1].due.is_none());
 }
 
 #[test]
 fn todo_clock_button_sets_a_reminder_without_completing_the_task() {
     let _g=ENV_LOCK.lock().unwrap_or_else(|e|e.into_inner());let mut h=H::new();
     h.app.todos.items=vec![crate::model::TodoItem{text:"已有任务".into(),done_on:None,due:None,reminded:false,..Default::default()}];
-    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(343.0,46.0));
+    h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);h.click(H::local(343.0,64.5));
     assert!(h.app.task_dialog.is_some(),"每项待办应有可见的提醒入口");
     assert!(h.app.todos.items[0].done_on.is_none(),"时钟入口不能同时勾选任务");
     h.frame(vec![egui::Event::Key{key:egui::Key::Escape,physical_key:None,pressed:true,repeat:false,modifiers:Default::default()}]);
@@ -7533,7 +7543,7 @@ fn todo_reminder_picker_is_embedded_in_the_island(){
     h.app.show_page(4);h.hover(H::local(300.0,60.0),1.0);
     h.ctx.set_embed_viewports(false);
     egui::Context::set_immediate_viewport_renderer(|_,_|panic!("待办提醒必须在岛内选择，不能创建独立窗口"));
-    h.click(H::local(343.0,46.0));
+    h.click(H::local(343.0,64.5));
     for _ in 0..90 {h.frame(vec![]);}
     assert_eq!(h.app.expanded_height(),PH,"右侧滚轮应保持待办页原来的高度");
     assert!(h.hit.height()<=PH+2.0,"选择时间不能撑大岛体");
@@ -12661,7 +12671,7 @@ fn local_plugin_island_card_shares_todo_page_and_obeys_module_switch(){
     h.app.plugins.install(&sample).unwrap();h.app.plugins.enable("example.payday",true).unwrap();
     h.app.show_page(crate::app::TODO_PAGE);h.hover(H::local(250.,65.),1.);
     let has_text=|h:&H,word:&str|h.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains(word)));
-    assert!(has_text(&h,"距离发薪"));assert!(has_text(&h,"加一个"));
+    assert!(has_text(&h,"距离发薪"));assert!(has_text(&h,"记一条待办"));
     if let Some(dest)=std::env::var_os("DAOZAI_LOCAL_PREVIEW"){
         let dest=std::path::PathBuf::from(dest);std::fs::create_dir_all(&dest).unwrap();
         let mut raster=feature_raster();crate::theme::load_fonts(&h.ctx);
