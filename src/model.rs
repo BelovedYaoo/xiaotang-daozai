@@ -204,28 +204,35 @@ pub enum Skin {
     GlassLight,
     GlassDark,
     Fluid,
+    StarRain,
+    GlassLens,
+    DeepSea,
 }
 
 impl Skin {
-    pub const ALL: [Skin; 5] = [Skin::Classic, Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::Fluid];
+    pub const ALL: [Skin; 8] = [Skin::Classic, Skin::Cream, Skin::GlassLight, Skin::GlassDark, Skin::Fluid, Skin::StarRain, Skin::GlassLens, Skin::DeepSea];
     pub fn key(self) -> &'static str {
-        match self { Self::Classic => "classic", Self::Fluid => "fluid", Self::Cream => "cream", Self::GlassLight => "glass_light", Self::GlassDark => "glass" }
+        match self { Self::Classic => "classic", Self::Fluid => "fluid", Self::StarRain => "star_rain", Self::GlassLens => "glass_lens", Self::DeepSea => "deep_sea", Self::Cream => "cream", Self::GlassLight => "glass_light", Self::GlassDark => "glass" }
     }
     pub fn parse(value: &str) -> Self {
-        match value { "fluid" => Self::Fluid, "cream" => Self::Cream, "glass_light" => Self::GlassLight, "glass" | "glass_dark" => Self::GlassDark, _ => Self::Classic }
+        match value { "fluid" => Self::Fluid, "star_rain" => Self::StarRain, "glass_lens" => Self::GlassLens, "deep_sea" => Self::DeepSea, "cream" => Self::Cream, "glass_light" => Self::GlassLight, "glass" | "glass_dark" => Self::GlassDark, _ => Self::Classic }
     }
     pub fn label(self) -> &'static str {
-        match self { Self::Classic => crate::tr!("经典", "Classic"), Self::Fluid => crate::tr!("悬浮云", "Floating Cloud"), Self::Cream => crate::tr!("奶油", "Cream"), Self::GlassLight => crate::tr!("毛玻璃·浅", "Frosted Light"), Self::GlassDark => crate::tr!("毛玻璃·深", "Frosted Dark") }
+        match self { Self::Classic => crate::tr!("经典", "Classic"), Self::Fluid => crate::tr!("悬浮云", "Floating Cloud"), Self::StarRain => crate::tr!("星雨", "Star Rain"), Self::GlassLens => crate::tr!("玻璃透镜", "Glass Lens"), Self::DeepSea => crate::tr!("深海", "Deep Sea"), Self::Cream => crate::tr!("奶油", "Cream"), Self::GlassLight => crate::tr!("毛玻璃·浅", "Frosted Light"), Self::GlassDark => crate::tr!("毛玻璃·深", "Frosted Dark") }
     }
     pub fn description(self) -> &'static str {
         match self {
             Self::Classic => crate::tr!("纯黑岛体，与屏幕刘海融为一体，资源占用最低。", "A black island that blends into the screen edge and uses the fewest resources."),
             Self::Fluid => crate::tr!("半透明灰底随音乐封面换色，光晕跟随鼠标，播放进度带有渐隐光尾。皮肤作者：啵（@hanhb123）。", "A translucent skin tinted by album art, with a cursor glow and a fading progress trail. By @hanhb123."),
+            Self::StarRain => crate::tr!("墨黑底色，微光颗粒从上往下落。", "A dark island with softly falling motes."),
+            Self::GlassLens => crate::tr!("暗色透镜折射岛体背后的桌面，暖白与冰蓝光纹掠过玻璃。", "A dark lens refracts the desktop, with warm white and ice-blue reflections."),
+            Self::DeepSea => crate::tr!("蓝紫薄雾中，远处的微光和近处的气泡缓慢浮动。", "Blue-purple haze with drifting specks and soft bubbles."),
             Self::Cream => crate::tr!("暖白底色配深棕文字和橙色强调，柔和明亮。", "Warm white with dark brown text and orange accents."),
             Self::GlassLight => crate::tr!("浅色磨砂玻璃，透出身后桌面的颜色，文字为深色；按背景明暗自动调整，保证清晰。", "Light frosted glass with dark text that adapts to the background."),
             Self::GlassDark => crate::tr!("深色磨砂玻璃，透出身后桌面的颜色，文字为白色；按背景明暗自动调整，保证清晰。", "Dark frosted glass with light text that adapts to the background."),
         }
     }
+    pub(crate) fn has_animated_surface(self) -> bool { matches!(self, Self::StarRain | Self::DeepSea) }
     pub fn is_glass(self) -> bool { matches!(self, Self::GlassLight | Self::GlassDark) }
 }
 

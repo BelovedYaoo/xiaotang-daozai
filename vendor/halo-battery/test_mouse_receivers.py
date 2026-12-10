@@ -249,7 +249,7 @@ class MouseReceiversTests(unittest.TestCase):
         self.assertEqual(device.closed, 1)
 
     def test_rapoo_other_passive_models_open_read_only(self):
-        for pid in (0x1417, 0x1466):
+        for pid in (0x1417, 0x1464, 0x1466, 0x14A2, 0x1B01, 0x1B0C, 0x1B0D, 0x1B15, 0x1B20, 0x1B21):
             with self.subTest(pid=pid):
                 row = dict(metadata(0x24AE, pid, 0xFF00, 2),
                            rapoo_passive_vt_report_verified=True)

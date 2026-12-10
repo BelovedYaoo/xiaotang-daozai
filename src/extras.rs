@@ -2646,6 +2646,10 @@ impl App {
                     #[cfg(feature="sdk-js")]
                     if let Some((id, _)) = plugin {
                         self.plugins.standalone_settings(ui, id);
+                        #[cfg(windows)]
+                        if id == crate::christmas_desktop::PLUGIN_ID {
+                            self.christmas_settings(ui);
+                        }
                         return;
                     }
                     #[cfg(any(feature="sdk-js",feature="sdk-wasm"))]
@@ -3016,7 +3020,10 @@ impl App {
                                 if !self.settings.render_compat_reason.is_empty() {settings_hint(ui,&self.settings.render_compat_reason);}
                             });
                             // 待重启的提示不折叠，收起「高级」也能看到。
-                            if self.settings.render_compat!=self.render_compat_running {
+                            let needs_restart = self.settings.render_compat != self.render_compat_running;
+                            #[cfg(all(windows, feature="sdk-js", feature="sdk-material"))]
+                            let needs_restart = needs_restart && self.effective_skin() != crate::model::Skin::GlassLens;
+                            if needs_restart {
                                 ui.horizontal(|ui|{
                                     ui.label(egui::RichText::new(crate::tr!("兼容渲染重启岛仔后生效", "Restart Daozai to apply compatibility rendering.")).size(12.0).color(Color32::from_rgb(230,150,40)));
                                     if ui.button(crate::tr!("立即重启", "Restart Now")).clicked(){self.pending.push(Cmd::RestartApp);}
@@ -3028,6 +3035,8 @@ impl App {
                         settings_label(ui,crate::tr!("岛体外观", "Island Appearance"));
                         settings_card(ui,|ui|{
                             use crate::model::{self as model,Skin};
+                            #[cfg(all(windows, feature="sdk-js", feature="sdk-material"))]
+                            let was_lens = self.effective_skin() == Skin::GlassLens;
                             #[cfg(feature="sdk-js")]
                             let plugin_picker=self.plugins.appearance_picker(ui,crate::sdk_spike::local::appearance_assets::Kind::Skin,Some(&mut self.settings.skin));
                             #[cfg(not(feature="sdk-js"))]
@@ -3036,8 +3045,22 @@ impl App {
                                 let skins:Vec<(Skin,&str)>=Skin::ALL.iter().map(|s|(*s,s.label())).collect();
                                 settings_control_row_right(ui,crate::tr!("皮肤", "Skin"),|ui|{settings_segmented(ui,&mut self.settings.skin,&skins,64.0);});
                             }
-                            settings_hint(ui,self.effective_skin().description());
-                            if self.effective_skin().is_glass() {
+                            let skin = self.effective_skin();
+                            settings_hint(ui,skin.description());
+                            #[cfg(all(windows, feature="sdk-js", feature="sdk-material"))]
+                            {
+                                let lens = skin == Skin::GlassLens;
+                                if lens != was_lens {
+                                    ctx.request_repaint_of(egui::ViewportId::ROOT);
+                                }
+                                if lens {
+                                    settings_hint(ui,crate::tr!(
+                                        "折射使用 Direct3D 12，切换时可能重启岛仔。生效时岛仔会从截图和录屏中隐藏。",
+                                        "Refraction uses Direct3D 12 and may restart Daozai. Daozai is hidden from screenshots and recordings while refraction is active."
+                                    ));
+                                }
+                            }
+                            if skin.is_glass() {
                                 let mut blur=self.settings.glass_blur;
                                 setting_row(ui,crate::tr!("背景模糊", "Background Blur"),crate::tr!("需开启系统“透明效果”；关闭后改为烟熏半透明", "Requires Windows transparency effects. When off, the background is translucent."),&mut blur);
                                 self.settings.glass_blur=blur;

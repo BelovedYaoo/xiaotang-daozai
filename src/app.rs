@@ -11,6 +11,9 @@ use crate::glass;
 use crate::lyrics;
 use crate::mail;
 use crate::model;
+#[cfg(all(windows, feature = "sdk-js"))]
+#[path = "christmas_ui.rs"]
+mod christmas_ui;
 use crate::paint::{self, Card, H};
 use crate::resident_date::ResidentDay;
 use crate::shape;
@@ -888,6 +891,8 @@ pub struct App {
     pub(crate) wireless_enhancement: crate::bt::halo_component::Component,
     #[cfg(feature="sdk-js")]
     pub(crate) plugins: crate::sdk_spike::local::LocalPlugins,
+    #[cfg(all(windows, feature = "sdk-js"))]
+    christmas: christmas_ui::ChristmasUi,
     #[cfg(feature="sdk-js")]
     plugin_form_focused: bool,
     #[cfg(feature="sdk-js")]
@@ -1186,6 +1191,8 @@ impl App {
             wireless_enhancement: crate::bt::halo_component::Component::load(model::config_dir().join("wireless-battery")),
             #[cfg(feature="sdk-js")]
             plugins,
+            #[cfg(all(windows, feature = "sdk-js"))]
+            christmas: christmas_ui::ChristmasUi::default(),
             #[cfg(feature="sdk-js")]
             plugin_form_focused: false,
             #[cfg(feature="sdk-js")]
@@ -1376,6 +1383,9 @@ impl App {
 
     #[cfg(all(windows, feature = "sdk-js", feature = "sdk-material"))]
     pub fn material_spec(&self) -> Option<crate::sdk_spike::local::MaterialSpec<'_>> {
+        if self.effective_skin() == model::Skin::GlassLens {
+            return Some(crate::material::glass_lens_spec(bar::animations_enabled()));
+        }
         self.plugins.active_material()
     }
 
@@ -2674,6 +2684,10 @@ impl App {
             if let Some(index)=self.page.checked_sub(PAGE_NAMES.len()) {
                 let page=self.status_pages.get(index);
                 #[cfg(windows)]
+                if page.is_some_and(|(id, _)| id == crate::christmas_desktop::PLUGIN_ID) {
+                    return christmas_ui::PAGE_HEIGHT;
+                }
+                #[cfg(windows)]
                 if self.codex_panel.opened && page.is_some_and(|(id, _)| id == crate::codex_live_ui::SAMPLE_ID) {
                     return crate::codex_live_ui::PAGE_HEIGHT;
                 }
@@ -3155,7 +3169,14 @@ impl App {
         let body=notice_shape.map_or(body,|notice|body.union(notice));
         let minimal_strip = self.effective_minimal() && !self.island_lyrics_active() && self.notice.is_none() && self.notification_bell().is_none();
         let minimal_pill = minimal_strip && pc < 0.02;
-        let flare = if minimal_pill || pill { 0.0 } else { lerp(5.0, FLARE, pc) };
+        let skin = self.effective_skin();
+        let flare = if minimal_pill || pill {
+            0.0
+        } else if skin == model::Skin::GlassLens {
+            lerp(5.0, 0.0, smoothstep(0.0, 1.0, pc))
+        } else {
+            lerp(5.0, FLARE, pc)
+        };
         let k = (w / PW).clamp(0.3, 1.1);
         let thickness = if side { crate::side_dock::SIDE_BAR_W } else { BAR_H };
         let radius = if minimal_pill { BAR_H_MIN / 2.0 } else if pill { (w.min(h) * 0.5).min(lerp(thickness * 0.5, 26.0, pc)) } else { lerp(12.5, RAD * k.min(1.0), pc) };
@@ -3195,7 +3216,16 @@ impl App {
             if !self.open || self.page!=0 || self.media.title.is_empty(){self.fluid.set_seek(None,0.0);}
             self.fluid.advance(env.t,dt);
         }
-        if !self.glassy() { self.paint_body(&painter, body, flare, flare_h, radius, feather); }
+        let animated_surface = !self.glassy() && skin.has_animated_surface()
+            && !minimal_pill && body.width() >= 12.0 && body.height() >= 12.0;
+        let surface_motion = animated_surface && !env.screen_locked && !env.fullscreen_hidden
+            && bar::animations_enabled();
+        let _body_slot = (!self.glassy()).then(|| self.paint_body(&painter, body, flare, flare_h, radius, feather));
+        if animated_surface {
+            let brightness = lerp(if inside { 1.0 } else { 0.78 }, 0.64, pc);
+            crate::animated_skin::draw(&painter, body, radius, (!pill).then_some((dock, flare, flare_h)),
+                skin, if surface_motion { self.t } else { 0.0 }, brightness, feather);
+        }
         #[cfg(all(windows, feature = "sdk-material"))]
         let material_layer = env.material_active.then(|| {
             let radius=if pill {radius.min(body.width().min(body.height())*0.5)} else {radius};
@@ -3206,7 +3236,8 @@ impl App {
                     egui::Stroke::new(1.0, Color32::from_white_alpha(80)), egui::StrokeKind::Inside,
                 ))
             } else { egui::Shape::Noop };
-            crate::material::Layer::reserve(&painter, ui.max_rect(), body, radius, pc, notch, dock, self.music_artwork.as_ref(), fallback)
+            let base_slot = if skin == model::Skin::GlassLens { _body_slot } else { None };
+            crate::material::Layer::reserve(&painter, ui.max_rect(), body, radius, pc, notch, dock, self.music_artwork.as_ref(), fallback, base_slot)
         });
         if lifted > 0.01 {self.paint_lift_halo(&painter, body, flare, flare_h, radius, lifted.min(1.0));}
         let arrival=1.0-smoothstep(0.0,0.12,(self.t-self.crossed_at) as f32);
@@ -3222,6 +3253,11 @@ impl App {
             painter.line_segment([center-along*length,center+along*length],egui::Stroke::new(2.5,Color32::from_white_alpha((210.0*strength) as u8)));
         }
         let center_guide=self.paint_center_rim(&painter, body, panel, flare, flare_h, radius, env.screen);
+        #[cfg(all(windows, feature = "sdk-js"))]
+        if !env.fullscreen_hidden && !env.screen_locked && self.plugins.christmas_effects().1 {
+            let outline = (!pill && !minimal_pill).then(|| shape::outline_docked(body, dock, flare, flare_h, radius));
+            crate::christmas_desktop::paint_island(&painter, body, outline.as_deref(), radius);
+        }
         let content_from=crate::skin_paint::shape_count(&ctx,layer);
 
         // 内容只随形体「揭开」：不缩放，按面板裁剪，到 55% 才开始淡入
@@ -3481,11 +3517,13 @@ impl App {
         };
         #[cfg(not(feature="sdk-js"))]
         let (pinned_repaint, pinned_animating, pinned_animation_ended) = (None,false,false);
-        let animating=transitioning || ambient || canvas_animating || pinned_animating || pet_visible && self.pet.state!=PetState::Sleeping;
+        let animating=transitioning || ambient || surface_motion || canvas_animating || pinned_animating || pet_visible && self.pet.state!=PetState::Sleeping;
         // 交互形变随屏刷新，背景内容按各自节奏更新。
         let repaint_after=if interactive_transition {env.interaction_interval}
             else if transitioning {crate::display_layout::DEFAULT_INTERACTION_INTERVAL}
-            else {Duration::from_secs_f64(if ambient{1.0/30.0}else if pet_visible{if self.pet.state==PetState::Sleeping{0.1}else{0.05}}else{1.0})};
+            else if ambient || surface_motion && (inside || self.open) {Duration::from_secs_f64(1.0/30.0)}
+            else if surface_motion {Duration::from_millis(50)}
+            else {Duration::from_secs_f64(if pet_visible{if self.pet.state==PetState::Sleeping{0.1}else{0.05}}else{1.0})};
         let repaint_after=repaint_after
             .min(canvas_repaint.unwrap_or(std::time::Duration::MAX))
             .min(pinned_repaint.unwrap_or(std::time::Duration::MAX));
@@ -3917,7 +3955,7 @@ impl App {
     pub(crate) fn skin_palette(&self)->Option<crate::skin_paint::Palette> {
         #[cfg(feature="sdk-js")]
         if let Some(skin)=self.plugins.active_skin() {return Some(skin.palette);}
-        match self.settings.skin {model::Skin::Cream=>Some(crate::skin_paint::CREAM),model::Skin::GlassLight=>Some(crate::skin_paint::GLASS_LIGHT),model::Skin::GlassDark=>Some(crate::skin_paint::GLASS_DARK),model::Skin::Classic|model::Skin::Fluid=>None}
+        match self.settings.skin {model::Skin::Cream=>Some(crate::skin_paint::CREAM),model::Skin::GlassLight=>Some(crate::skin_paint::GLASS_LIGHT),model::Skin::GlassDark=>Some(crate::skin_paint::GLASS_DARK),model::Skin::Classic|model::Skin::Fluid|model::Skin::StarRain|model::Skin::GlassLens|model::Skin::DeepSea=>None}
     }
 
     /// 设置页预览用的岛体底色：没有真实模糊，毛玻璃按较实的玻璃表现。
@@ -3942,6 +3980,8 @@ impl App {
             model::Skin::GlassLight=>{let [r,g,b]=glass::LIGHT_GROUND.map(|v|(v*255.0).round() as u8);Color32::from_rgba_unmultiplied(r,g,b,alpha)}
             model::Skin::Cream=>{let [r,g,b]=crate::skin_paint::CREAM.paper;Color32::from_rgb(r,g,b)}
             model::Skin::Classic=>Color32::BLACK,
+            model::Skin::StarRain|model::Skin::DeepSea=>crate::animated_skin::BASE,
+            model::Skin::GlassLens=>Color32::from_rgba_unmultiplied(16,17,22,174),
             model::Skin::Fluid=>self.fluid.compose(0.5,0.5,1.0,1.0,0.0),
         }
     }
@@ -3953,7 +3993,7 @@ impl App {
     }
 
     /// 绘制岛体（或通知胶囊）的本体：经典皮肤为纯黑；毛玻璃为着色底 + 顶部柔光 + 边缘高光。
-    fn paint_body(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,feather:f32){
+    fn paint_body(&self,painter:&egui::Painter,rect:Rect,flare:f32,flare_h:f32,radius:f32,feather:f32) -> egui::layers::ShapeIdx {
         let skin=self.effective_skin();
         if skin==model::Skin::Fluid {
             let pill=self.settings.island_shape==model::IslandShape::Pill;
@@ -3973,21 +4013,20 @@ impl App {
             if self.dock()!=model::Dock::Top && !pill {
                 for vertex in &mut mesh.vertices {vertex.pos=map.apply(vertex.pos);}
             }
-            painter.add(egui::Shape::mesh(mesh));
-            return;
+            return painter.add(egui::Shape::mesh(mesh));
         }
         if self.settings.island_shape==model::IslandShape::Pill {
             let radius=radius.min(rect.height().min(rect.width())*0.5);
-            painter.rect_filled(rect,radius,self.glass_fill());
+            let fill = painter.rect_filled(rect,radius,self.glass_fill());
             if skin.is_glass() && rect.height()>=10.0 {
                 painter.rect_stroke(rect,radius,egui::Stroke::new(1.0_f32,self.glass_rim()),egui::StrokeKind::Inside);
             }
-            return;
+            return fill;
         }
         let dock=self.dock();
         if dock!=model::Dock::Top {
-            shape::fill_docked(painter,rect,dock,flare,flare_h,radius,self.glass_fill(),feather);
-            if !skin.is_glass() {return;}
+            let fill = shape::fill_docked(painter,rect,dock,flare,flare_h,radius,self.glass_fill(),feather);
+            if !skin.is_glass() {return fill;}
             if skin==model::Skin::GlassLight {
                 let sheen=Color32::from_white_alpha(15);
                 shape::fill_gradient_docked(painter,rect,dock,flare,flare_h,radius,sheen,Color32::TRANSPARENT,(rect.width()*0.6).min(64.0),feather);
@@ -3998,10 +4037,10 @@ impl App {
                     else {Rect::from_min_max(rect.min+Vec2::new(0.5,0.5),rect.max-Vec2::new(0.0,0.5))};
                 painter.add(egui::Shape::line(shape::outline_docked(edge,dock,flare,flare_h,(radius-0.5).max(0.0)),egui::Stroke::new(1.0_f32,self.glass_rim())));
             }
-            return;
+            return fill;
         }
-        shape::fill(painter,rect,flare,flare_h,radius,self.glass_fill(),feather);
-        if !skin.is_glass() {return;}
+        let fill = shape::fill(painter,rect,flare,flare_h,radius,self.glass_fill(),feather);
+        if !skin.is_glass() {return fill;}
         // 玻璃厚度带来的上亮下暗：顶部白光在前 60% 高度（最多 64 点）内淡出；浅色玻璃更亮。
         if skin==model::Skin::GlassLight {
             let sheen=Color32::from_white_alpha(15);
@@ -4011,6 +4050,7 @@ impl App {
             let edge=Rect::from_min_max(rect.min+Vec2::new(0.5,0.0),rect.max-Vec2::new(0.5,0.5));
             painter.add(egui::Shape::line(shape::outline(edge,flare,flare_h,(radius-0.5).max(0.0)),egui::Stroke::new(1.0_f32,self.glass_rim())));
         }
+        fill
     }
 
     /// 拿起时沿岛体轮廓的一圈柔光：外圈宽而淡，内圈细而亮。
@@ -4543,7 +4583,8 @@ impl App {
                     if let Some(x) = layout.x[slot] {
                         let x = local_cx + x;
                         let width = layout.widths[slot];
-                        if c.live && c.rect(x - width / 2.0, 4.0, width, 22.0).intersect(c.painter.clip_rect()).is_positive() {
+                        let height = display.content_height(false);
+                        if c.live && c.rect(x - width / 2.0, (BAR_H - height) / 2.0, width, height).intersect(c.painter.clip_rect()).is_positive() {
                             self.visible_plugin_pins.push(index);
                         }
                         if let Some(rect) = display.entry_rect(&c, x, 15.0, width, false) {
@@ -5008,6 +5049,15 @@ impl App {
     }
 
     fn render_page(&mut self, page: usize, c: &Card, header: &Card, env: &Env, cmds: &mut Vec<Cmd>) {
+        #[cfg(all(windows, feature = "sdk-js"))]
+        if page.checked_sub(PAGE_NAMES.len()).and_then(|index| self.status_pages.get(index))
+            .is_some_and(|(id, _)| id == crate::christmas_desktop::PLUGIN_ID)
+        {
+            let visible = self.open && !env.fullscreen_hidden && !env.screen_locked;
+            if c.live { self.plugin_form_focused = false; }
+            self.christmas_page(c, header, visible);
+            return;
+        }
         #[cfg(all(windows, feature="sdk-js"))]
         if page == self.page && self.codex_live.is_configured()
             && page.checked_sub(PAGE_NAMES.len()).and_then(|index| self.status_pages.get(index))
