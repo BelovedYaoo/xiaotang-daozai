@@ -324,6 +324,7 @@ pub(super) fn run(
     store: Store,
     wake: impl Fn(),
 ) {
+    let _apartment = super::windows::Apartment::new();
     let (events, changes) = mpsc::sync_channel(1);
     let notification = Notification::register(events.clone());
     // 接口事件可能先于设备树更新。轻量的 USB 枚举为先到的通知和注册失败兜底。
@@ -424,6 +425,9 @@ fn worker_receiver(id: &str) -> Option<halo_worker::Receiver> {
 }
 
 fn enhancement_receiver(device: &Device) -> Option<halo_worker::Receiver> {
+    if super::xbox::adapter(&device.id) {
+        return None;
+    }
     let target = worker_receiver(&device.id)?;
     // 05AC:024F 只开放已核对过 HID 接口与只读命令的接收器。
     ((target.vid, target.pid) != (0x05AC, 0x024F)
@@ -549,7 +553,11 @@ fn run_scans(
             // 启停和更新按最新识别表重算，刚好枚举失败时也能移除已停用的扩展项。
             latest = instances
                 .as_ref()
-                .map(|ids| receiver_snapshot(active.as_deref(), ids));
+                .map(|ids| {
+                    let mut devices = receiver_snapshot(active.as_deref(), ids);
+                    super::xbox::replace_adapters(&mut devices);
+                    devices
+                });
             if let Some(devices) = &latest {
                 battery.sync(devices, active.as_deref(), now, enhanced_executable.is_some());
                 let changed_ids = if scanned {
