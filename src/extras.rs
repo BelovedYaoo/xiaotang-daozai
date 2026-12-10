@@ -1846,9 +1846,9 @@ pub(crate) fn settings_control_row(ui:&mut egui::Ui,title:&str,label_width:f32,c
         content
     }).inner
 }
-fn wechat_shortcut_control(ui: &mut egui::Ui, value: &mut String) {
-    use crate::model::WechatWakeShortcut;
-    ui.push_id("wechat-shortcut-control", |ui| {
+fn shortcut_control(ui: &mut egui::Ui, value: &mut String, example: &str, clear_label: Option<&str>) {
+    use crate::model::KeyCombination;
+    ui.push_id(example, |ui| {
         let state_id = ui.id().with("recorder");
         let manual_id = ui.id().with("manual");
         let active = ui.data(|d| d.get_temp::<egui::Id>(state_id));
@@ -1873,9 +1873,8 @@ fn wechat_shortcut_control(ui: &mut egui::Ui, value: &mut String) {
                 button = button.stroke(ui.visuals().selection.stroke);
             }
             let r = ui.add(button);
-            if !value.is_empty() {
-                clear = ui.small_button("×")
-                    .on_hover_text(crate::tr!("清除微信组合键", "Clear WeChat shortcut")).clicked();
+            if let Some(label) = clear_label.filter(|_| !value.is_empty()) {
+                clear = ui.small_button("×").on_hover_text(label).clicked();
             }
             r
         });
@@ -1899,7 +1898,7 @@ fn wechat_shortcut_control(ui: &mut egui::Ui, value: &mut String) {
                     if modifiers.shift { parts.push("Shift"); }
                     parts.push(key_name);
                     let candidate = parts.join("+");
-                    if key == egui::Key::Escape || (!modifiers.mac_cmd && WechatWakeShortcut::parse(&candidate).is_some()) {
+                    if key == egui::Key::Escape || (!modifiers.mac_cmd && KeyCombination::parse(&candidate).is_some()) {
                         ui.input_mut(|i| i.consume_key(modifiers, key));
                         if key != egui::Key::Escape { *value = candidate; }
                         stop = true;
@@ -1933,7 +1932,7 @@ fn wechat_shortcut_control(ui: &mut egui::Ui, value: &mut String) {
                 }
                 if manual {
                     ui.add(egui::TextEdit::singleline(value).desired_width(124.0).char_limit(48)
-                        .hint_text("Ctrl+Alt+W"));
+                        .hint_text(example));
                 }
                 r
             }).inner
@@ -2255,6 +2254,10 @@ impl App {
         }
         self.module_on(page)
     }
+    pub fn settings_viewport_id() -> egui::ViewportId {
+        egui::ViewportId::from_hash_of("daozai-settings")
+    }
+
     pub fn settings_ui(&mut self,ctx:&egui::Context,autostart:impl Into<crate::model::AutostartState>){
         let autostart=autostart.into();
         // 设置弹窗独立于页面的灰显区域。模块关掉后撤下弹窗，避免继续操作。
@@ -2269,7 +2272,7 @@ impl App {
         self.updates.poll(ctx);
         self.updates.dialog_ui(ctx);
         if !self.settings_open{return;}
-        let id=egui::ViewportId::from_hash_of("daozai-settings");
+        let id=Self::settings_viewport_id();
         let focus_requested=std::mem::take(&mut self.settings_focus_requested);
         let opening=self.window_layout().open();
         ctx.show_viewport_immediate(id,egui::ViewportBuilder::default().with_title(crate::tr!("岛仔设置", "Daozai Settings")).with_icon(theme::app_icon()).with_inner_size([690.0,560.0]).with_min_inner_size([600.0,450.0]).with_visible(false).with_active(false).with_window_level(egui::WindowLevel::Normal),|ctx,_|{
@@ -2676,6 +2679,40 @@ impl App {
                             });
                         }
                         #[cfg(windows)]
+                        {
+                            settings_label(ui, crate::tr!("快捷键", "Shortcuts"));
+                            settings_card(ui, |ui| {
+                                let enabled = self.settings.island_hotkey_enabled;
+                                let mut requested = enabled;
+                                setting_row(ui, crate::tr!("呼出岛仔", "Open Daozai"),
+                                    crate::tr!("鼠标进入岛仔后，移开自动收起。", "After the pointer enters Daozai, moving it away collapses the island."),
+                                    &mut requested);
+                                let draft_id = ui.id().with("island-hotkey-draft");
+                                let mut key = ui.data(|data| data.get_temp::<String>(draft_id))
+                                    .unwrap_or_else(|| self.settings.island_hotkey.clone());
+                                shortcut_control(ui, &mut key, crate::model::DEFAULT_ISLAND_HOTKEY, None);
+                                if key.trim() == self.settings.island_hotkey {
+                                    ui.data_mut(|data| data.remove::<String>(draft_id));
+                                } else {
+                                    ui.data_mut(|data| data.insert_temp(draft_id, key.clone()));
+                                }
+                                let valid = crate::model::KeyCombination::parse_island(key.trim()).is_some();
+                                let apply = key.trim() != self.settings.island_hotkey
+                                    && ui.add_enabled(valid, egui::Button::new(crate::tr!("应用组合键", "Apply shortcut"))).clicked();
+                                if !valid {
+                                    settings_hint(ui, crate::tr!("请输入有效的组合键，例如 Ctrl+Shift+F11。", "Enter a valid shortcut such as Ctrl+Shift+F11."));
+                                }
+                                if self.island_hotkey_error {
+                                    settings_hint(ui, crate::tr!("这组快捷键无法注册，可能已被其他应用占用。", "Could not register the shortcut. Another app may already use it."));
+                                }
+                                if apply || requested != enabled {
+                                    let key = if apply { key.trim().into() } else { self.settings.island_hotkey.clone() };
+                                    self.pending.push(Cmd::SetIslandHotkey { enabled: requested, key });
+                                    ctx.request_repaint_of(egui::ViewportId::ROOT);
+                                }
+                            });
+                        }
+                        #[cfg(windows)]
                         settings_card(ui, |ui| {
                             setting_row(ui, crate::tr!("鼠标穿透", "Mouse click-through"),
                                 crate::tr!("开启后，按住下方快捷键再点击，可操作岛仔下方的应用。", "Enable to hold the key below and click through to the app behind Daozai."),
@@ -3070,7 +3107,7 @@ impl App {
                             ui.add_enabled_ui(master,|ui|{
                                 setting_row(ui,crate::tr!("微信", "WeChat"),crate::tr!("根据任务栏闪动提醒，不读取联系人或聊天正文", "Detects taskbar flashes without reading contacts or messages"),&mut self.settings.wechat_notifications);
                                 if self.settings.wechat_notifications {
-                                    use crate::model::{WechatWakeMethod,WechatWakeShortcut};
+                                    use crate::model::{WechatWakeMethod,KeyCombination};
                                     ui.horizontal(|ui|{ui.add_space(22.0);ui.vertical(|ui|{
                                         setting_row(ui,crate::tr!("托盘一键唤起", "Open from the Tray"),crate::tr!("微信缩在托盘时，点提醒直接唤起微信", "Click an alert to open WeChat when it is in the system tray"),&mut self.settings.wechat_tray_open);
                                         if !self.settings.wechat_tray_open {return;}
@@ -3085,9 +3122,10 @@ impl App {
                                             WechatWakeMethod::Shortcut=>crate::tr!("适合微信单开且缩进托盘。点击提醒时模拟一次按键，未能唤起时改用系统托盘。", "Use with one WeChat account in the tray. Clicking an alert tries the shortcut first, then the system tray."),
                                         });
                                         if self.settings.wechat_wake_method==WechatWakeMethod::Shortcut {
-                                            wechat_shortcut_control(ui, &mut self.settings.wechat_wake_shortcut);
+                                            shortcut_control(ui, &mut self.settings.wechat_wake_shortcut, "Ctrl+Alt+W",
+                                                Some(crate::tr!("清除微信组合键", "Clear WeChat shortcut")));
                                             settings_hint(ui,crate::tr!("先在岛仔录入组合键，再到微信「设置 → 快捷键」，把「显示/隐藏窗口」设成同一组键。如果微信已占用这组键，请在岛仔点「手动输入」。", "Record the shortcut in Daozai first, then set the same keys for Show/Hide Window in WeChat Settings → Shortcuts. If WeChat already uses those keys, choose Enter manually in Daozai."));
-                                            if !self.settings.wechat_wake_shortcut.trim().is_empty() && WechatWakeShortcut::parse(&self.settings.wechat_wake_shortcut).is_none() {
+                                            if !self.settings.wechat_wake_shortcut.trim().is_empty() && KeyCombination::parse(&self.settings.wechat_wake_shortcut).is_none() {
                                                 ui.add(egui::Label::new(egui::RichText::new(crate::tr!("当前使用系统托盘。组合键需用 Ctrl、Alt 或 Shift 搭配字母、数字、空格或 F1–F12。", "Using the system tray. Use Ctrl, Alt, or Shift with a letter, number, Space, or F1–F12.")).size(11.5).color(Color32::from_rgb(230,150,40))).wrap());
                                             }
                                         }

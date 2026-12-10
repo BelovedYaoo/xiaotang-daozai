@@ -1497,6 +1497,7 @@ struct H {
     screen_locked: bool,
     fullscreen: bool,
     fullscreen_game: bool,
+    island_hotkey_pressed: bool,
     browser_at_top: Option<bool>,
     file_drop_zone:Option<Rect>,
     hovered_files:Vec<egui::HoveredFile>,
@@ -1517,7 +1518,7 @@ impl H {
         std::env::set_var("DAOZAI_DATA_DIR", &dir);
         let ctx = egui::Context::default();
         let app = App::new(&ctx, Options { fetch_lyrics: false, pet_idle: 1e9 });
-        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,fullscreen_game:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
+        Self { ctx, app, t: 0.0, cursor: None,cmds:vec![],region:Rect::NOTHING,hit:Rect::NOTHING,top_bar_notice:None,animating:false,interactive_transition:false,shapes:Vec::new(), bt:Vec::new(),receivers:Vec::new(),media:Default::default(),power:(None,false),network:None,system_idle:None,screen_locked:false,fullscreen:false,fullscreen_game:false,island_hotkey_pressed:false,browser_at_top:None,file_drop_zone:None,hovered_files:vec![],dropped_files:vec![] }
     }
     fn frame(&mut self, events: Vec<egui::Event>) {
         self.frame_at_refresh(events, 60.0);
@@ -1552,6 +1553,7 @@ impl H {
             network:self.network,
             idle_seconds:self.system_idle,
             screen_locked:self.screen_locked,
+            island_hotkey_pressed: std::mem::take(&mut self.island_hotkey_pressed),
             fullscreen_hidden:self.fullscreen && activity.hides_island(&self.app.settings, Some(monitor), false),
             browser_at_top:self.browser_at_top,
             ..Default::default()
@@ -3158,6 +3160,84 @@ fn minimal_hover_does_not_catch_tabs_during_collapse() {
     assert!(!h.hit.contains(tab),"收起动画不得继续拦截标签栏");
     h.hover(tab,1.0);
     assert!(!h.app.open);
+}
+
+#[test]
+fn island_hotkey_waits_for_the_pointer_then_restores_hover() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut h = H::new();
+    let away = Pos2::new(2.0, WIN_H - 2.0);
+    let island = Pos2::new(WIN_W / 2.0, 12.0);
+    h.cursor = Some(away);
+    h.island_hotkey_pressed = true;
+    h.frame(vec![]);
+    assert!(h.app.open, "按键应立即展开");
+    h.hover(away, 5.0);
+    assert!(h.app.open, "首次进岛前应保持展开");
+    h.hover(island, 0.25);
+    h.hover(away, 0.5);
+    assert!(!h.app.open, "进岛后移开应恢复自动收起");
+
+    h.cursor = Some(island);
+    h.island_hotkey_pressed = true;
+    h.frame(vec![]);
+    assert!(h.app.open, "光标已在岛内时也应立即展开");
+    h.hover(away, 0.5);
+    assert!(!h.app.open, "呼出时已在岛内，移开后也应收起");
+}
+
+#[test]
+fn island_hotkey_can_close_before_entry_and_unpin_an_open_island() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut h = H::new();
+    let away = Pos2::new(2.0, WIN_H - 2.0);
+    h.app.go(crate::app::SHELF_PAGE, 1.0);
+    h.cursor = Some(away);
+    for expected in [true, false, true] {
+        h.island_hotkey_pressed = true;
+        h.frame(vec![]);
+        assert_eq!(h.app.open, expected);
+    }
+
+    h.hover(away, 1.0);
+    let pin = h.ctx.read_response(egui::Id::new(("card", true, "hold-open"))).unwrap().rect.center();
+    h.click(pin);
+    h.hover(away, 0.5);
+    assert!(h.app.open, "主动点图钉后，移开仍应保持展开");
+    h.island_hotkey_pressed = true;
+    h.frame(vec![]);
+    assert!(!h.app.open);
+    h.hover(away, 0.5);
+    assert!(!h.app.open, "快捷键收起后图钉应解除");
+
+    let island = Pos2::new(WIN_W / 2.0, 12.0);
+    h.hover(island, 1.0);
+    h.island_hotkey_pressed = true;
+    h.frame(vec![]);
+    h.hover(island, 0.5);
+    assert!(!h.app.open, "快捷键收起后，停在胶囊上的光标不应立即重新展开");
+}
+
+#[test]
+fn island_hotkey_respects_fullscreen_and_lock() {
+    let _guard = ENV_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let mut h = H::new();
+    for game in [false, true] {
+        h.fullscreen = true;
+        h.fullscreen_game = game;
+        h.app.settings.hide_fullscreen = !game;
+        h.island_hotkey_pressed = true;
+        h.frame(vec![]);
+        assert!(!h.app.open);
+    }
+    h.fullscreen = false;
+    h.screen_locked = true;
+    h.island_hotkey_pressed = true;
+    h.frame(vec![]);
+    assert!(!h.app.open);
+    h.screen_locked = false;
+    h.frame(vec![]);
+    assert!(!h.app.open, "解除系统避让后应等待新的按键");
 }
 
 #[test]

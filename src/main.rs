@@ -316,6 +316,11 @@ impl Shell {
         #[cfg(windows)]
         let native = {
             let mut window = daozai::native::Window::new(cc);
+            if app.settings.island_hotkey_enabled {
+                app.island_hotkey_error = !window.as_ref().is_some_and(|window| {
+                    window.set_island_hotkey(Some(&app.settings.island_hotkey))
+                });
+            }
             #[cfg(feature = "sdk-material")]
             let material_window = window.as_ref().and_then(daozai::native::Window::material_window).is_some();
             #[cfg(not(feature = "sdk-material"))]
@@ -584,6 +589,10 @@ impl Shell {
             },
             screen_locked,
             recording: false,
+            island_hotkey_pressed: {
+                #[cfg(windows)] { self.native.as_ref().is_some_and(|window| window.take_island_hotkey()) }
+                #[cfg(not(windows))] { false }
+            },
             fullscreen_hidden: {
                 #[cfg(windows)] {self.hidden}
                 #[cfg(not(windows))] {false}
@@ -1321,6 +1330,18 @@ impl eframe::App for Shell {
                         cal.configure(configs.clone(),self.app.settings.calendar_auto_sync);
                         self.cal_sig=Some((configs,self.app.settings.calendar_auto_sync));
                     }
+                },
+                #[cfg(windows)]
+                Cmd::SetIslandHotkey { enabled, key } => {
+                    let binding = enabled.then_some(key.as_str());
+                    let applied = self.native.as_ref().is_some_and(|window| window.set_island_hotkey(binding));
+                    self.app.island_hotkey_error = !applied;
+                    if applied {
+                        self.app.settings.island_hotkey_enabled = enabled;
+                        self.app.settings.island_hotkey = key;
+                        self.app.settings.save();
+                    }
+                    ctx.request_repaint_of(App::settings_viewport_id());
                 },
                 Cmd::Focus => ctx.send_viewport_cmd(egui::ViewportCommand::Focus),
             }
