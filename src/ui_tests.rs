@@ -12007,7 +12007,7 @@ fn mcp_setup_selects_client_and_enables_on_explicit_copy() {
         h.ctx.run(egui::RawInput {
             time: Some(h.t),
             events,
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(620.0, 440.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(620.0, 560.0))),
             ..Default::default()
         }, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| h.app.mcp_settings(ui));
@@ -12040,6 +12040,13 @@ fn mcp_setup_selects_client_and_enables_on_explicit_copy() {
 
     let output = draw(&mut h, vec![]);
     assert!(label(&output, "工具权限").is_none());
+    for example in [
+        "待办提醒 · “明天下午 3 点提醒我交周报”",
+        "查询日程 · “查一下岛仔里今天有哪些日程”",
+        "专注计时 · “开始 25 分钟专注”或“暂停计时”",
+    ] {
+        assert!(label(&output, example).is_some());
+    }
     click(&mut h, "WorkBuddy");
     assert!(!h.app.settings.mcp.enabled());
     let output = click(&mut h, "启用并复制配置");
