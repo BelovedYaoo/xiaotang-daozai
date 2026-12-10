@@ -161,7 +161,7 @@ fn receiver_snapshot_with_metadata(
                         "mchose a7 v3 pro" => "迈从 A7 V3 Pro 2.4G 接收器",
                         "mchose k5 ultra" => "迈从 K5 Ultra 2.4G 接收器",
                         "mchose k7 v2 ultra+" => "迈从 K7 V2 Ultra+ 2.4G 接收器",
-                        _ => "迈从 2.4G 接收器",
+                        _ => listed,
                     },
                     "VID_258A&PID_01BB" => match read_product().trim_end_matches(" 2.4g") {
                         "rk r87 pro" => "RK R87 Pro 2.4G 接收器",
