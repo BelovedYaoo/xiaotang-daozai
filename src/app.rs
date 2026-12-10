@@ -3073,7 +3073,17 @@ impl App {
             if !self.open || self.page!=0 || self.media.title.is_empty(){self.fluid.set_seek(None,0.0);}
             self.fluid.advance(env.t,dt);
         }
+        let skin = self.effective_skin();
+        let animated_surface = !self.glassy() && skin.has_animated_surface()
+            && !minimal_pill && body.width() >= 12.0 && body.height() >= 12.0;
+        let surface_motion = animated_surface && !env.screen_locked && !env.fullscreen_hidden
+            && bar::animations_enabled();
         if !self.glassy() { self.paint_body(&painter, body, flare, flare_h, radius, feather); }
+        if animated_surface {
+            let brightness = lerp(if inside { 1.0 } else { 0.78 }, 0.64, pc);
+            crate::animated_skin::draw(&painter, body, radius, (!pill).then_some((dock, flare, flare_h)),
+                skin, if surface_motion { self.t } else { 0.0 }, brightness, feather);
+        }
         #[cfg(all(windows, feature = "sdk-material"))]
         let material_layer = env.material_active.then(|| {
             let radius=if pill {radius.min(body.width().min(body.height())*0.5)} else {radius};
@@ -3364,11 +3374,13 @@ impl App {
         };
         #[cfg(not(feature="sdk-js"))]
         let (pinned_repaint, pinned_animating, pinned_animation_ended) = (None,false,false);
-        let animating=transitioning || ambient || canvas_animating || pinned_animating || pet_visible && self.pet.state!=PetState::Sleeping;
+        let animating=transitioning || ambient || surface_motion || canvas_animating || pinned_animating || pet_visible && self.pet.state!=PetState::Sleeping;
         // 交互形变随屏刷新，背景内容按各自节奏更新。
         let repaint_after=if interactive_transition {env.interaction_interval}
             else if transitioning {crate::display_layout::DEFAULT_INTERACTION_INTERVAL}
-            else {Duration::from_secs_f64(if ambient{1.0/30.0}else if pet_visible{if self.pet.state==PetState::Sleeping{0.1}else{0.05}}else{1.0})};
+            else if ambient || surface_motion && (inside || self.open) {Duration::from_secs_f64(1.0/30.0)}
+            else if surface_motion {Duration::from_millis(50)}
+            else {Duration::from_secs_f64(if pet_visible{if self.pet.state==PetState::Sleeping{0.1}else{0.05}}else{1.0})};
         let repaint_after=repaint_after
             .min(canvas_repaint.unwrap_or(std::time::Duration::MAX))
             .min(pinned_repaint.unwrap_or(std::time::Duration::MAX));
@@ -3800,7 +3812,7 @@ impl App {
     pub(crate) fn skin_palette(&self)->Option<crate::skin_paint::Palette> {
         #[cfg(feature="sdk-js")]
         if let Some(skin)=self.plugins.active_skin() {return Some(skin.palette);}
-        match self.settings.skin {model::Skin::Cream=>Some(crate::skin_paint::CREAM),model::Skin::GlassLight=>Some(crate::skin_paint::GLASS_LIGHT),model::Skin::GlassDark=>Some(crate::skin_paint::GLASS_DARK),model::Skin::Classic|model::Skin::Fluid=>None}
+        match self.settings.skin {model::Skin::Cream=>Some(crate::skin_paint::CREAM),model::Skin::GlassLight=>Some(crate::skin_paint::GLASS_LIGHT),model::Skin::GlassDark=>Some(crate::skin_paint::GLASS_DARK),model::Skin::Classic|model::Skin::Fluid|model::Skin::StarRain|model::Skin::GlassLens|model::Skin::DeepSea=>None}
     }
 
     /// 设置页预览用的岛体底色：没有真实模糊，毛玻璃按较实的玻璃表现。
@@ -3825,6 +3837,7 @@ impl App {
             model::Skin::GlassLight=>{let [r,g,b]=glass::LIGHT_GROUND.map(|v|(v*255.0).round() as u8);Color32::from_rgba_unmultiplied(r,g,b,alpha)}
             model::Skin::Cream=>{let [r,g,b]=crate::skin_paint::CREAM.paper;Color32::from_rgb(r,g,b)}
             model::Skin::Classic=>Color32::BLACK,
+            model::Skin::StarRain|model::Skin::GlassLens|model::Skin::DeepSea=>crate::animated_skin::BASE,
             model::Skin::Fluid=>self.fluid.compose(0.5,0.5,1.0,1.0,0.0),
         }
     }
